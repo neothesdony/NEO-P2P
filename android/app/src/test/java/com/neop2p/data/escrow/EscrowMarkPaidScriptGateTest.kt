@@ -63,4 +63,14 @@ class EscrowMarkPaidScriptGateTest {
         val s = script(buyer, seller, arb)
         assertTrue(EscrowService.markPaidScriptGateAllows(verdict(s.program.toHex(), p2sh(s))))
     }
+
+    @Test fun `markPaid gate refuses a verdict whose role key is not anchored`() {
+        // H-1 (2026-12-17 audit): the role-key anchor is part of `ok`, so a
+        // script lacking this device's key can never pass the fiat gate.
+        val v = EscrowScriptGate.Verdict(
+            arbKeyInScript = true, addressMatches = true, scriptIs2of3 = true,
+            templateMatches = true, cltvValid = true, roleKeyAnchored = false
+        )
+        assertFalse(EscrowService.markPaidScriptGateAllows(v))
+    }
 }

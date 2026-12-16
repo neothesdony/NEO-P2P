@@ -162,4 +162,67 @@ class EscrowScriptGateTest {
         assertTrue(EscrowScriptGate.containsKey(hex, arb.publicKeyAsHex))
         assertFalse(EscrowScriptGate.containsKey(hex, ECKey().publicKeyAsHex))
     }
+
+    @Test fun `role-key anchor rejects a script that does not contain the expected key`() {
+        // H-1 (2026-12-17 audit): a tampered counterparty build can pass every
+        // existing gate with a 2-of-3 of two attacker keys; the anchor check
+        // refuses a script that lacks THIS device's role key.
+        val s = script(buyer, seller, arb)
+        val hex = s.program.toHex()
+        val addr = p2sh(s)
+        val outsider = ECKey()
+
+        // Default (null) keeps legacy behavior — anchor check skipped.
+        val base = EscrowScriptGate.verify(hex, addr, "LEGACY", arbXOnly, net)
+        assertTrue(base.ok)
+        assertTrue(base.roleKeyAnchored)
+
+        // The attacker's key is NOT in the script -> fail closed.
+        val bad = EscrowScriptGate.verify(hex, addr, "LEGACY", arbXOnly, net,
+            expectedRoleKeyHex = outsider.publicKeyAsHex)
+        assertFalse(bad.ok)
+        assertFalse(bad.roleKeyAnchored)
+
+        // The real buyer key IS -> pass.
+        val good = EscrowScriptGate.verify(hex, addr, "LEGACY", arbXOnly, net,
+            expectedRoleKeyHex = buyer.publicKeyAsHex)
+        assertTrue(good.ok)
+        assertTrue(good.roleKeyAnchored)
+    }
+
+    @Test fun `pre-C1 legacy mirror script fails the role-key anchor — fail closed by design`() {
+        // Legacy pre-C1 rows carry a script that may NOT contain this device's
+        // key. The A2 wiring passes the local key unconditionally, so such a
+        // script is REFUSED — intentional, consistent with the existing
+        // pre-v27 fail-closed attestation policy. Do not add an exemption.
+        val s = script(ECKey(), seller, arb)
+        val v = EscrowScriptGate.verify(s.program.toHex(), p2sh(s), "LEGACY", arbXOnly, net,
+            expectedRoleKeyHex = buyer.publicKeyAsHex)
+        assertFalse(v.ok)
+        assertFalse(v.roleKeyAnchored)
+    }
+
+    @Test fun `role-key anchor applies to the V1 CLTV template too`() {
+        val lockSec = 1_790_000_000L
+        val s = EscrowScripts.build(EscrowScriptTemplate.MULTISIG_2OF3_CLTV_V1, buyer, seller, arb, lockSec)
+        val floor = lockSec * 1000L - EscrowScripts.MATURITY_MS
+        val v = EscrowScriptGate.verify(
+            s.program.toHex(), p2sh(s), "LEGACY", arbXOnly, net,
+            EscrowScriptTemplate.MULTISIG_2OF3_CLTV_V1,
+            expectedSellerPubKeyHex = seller.publicKeyAsHex,
+            maturityFloorMs = floor,
+            expectedRoleKeyHex = seller.publicKeyAsHex
+        )
+        assertTrue(v.ok)
+        assertTrue(v.roleKeyAnchored)
+        val bad = EscrowScriptGate.verify(
+            s.program.toHex(), p2sh(s), "LEGACY", arbXOnly, net,
+            EscrowScriptTemplate.MULTISIG_2OF3_CLTV_V1,
+            expectedSellerPubKeyHex = seller.publicKeyAsHex,
+            maturityFloorMs = floor,
+            expectedRoleKeyHex = ECKey().publicKeyAsHex
+        )
+        assertFalse(bad.ok)
+        assertFalse(bad.roleKeyAnchored)
+    }
 }

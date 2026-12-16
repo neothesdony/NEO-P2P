@@ -27,8 +27,12 @@ object EscrowScriptGate {
         val templateMatches: Boolean = false,
         /** C9 counterparty gate: false when a V1 locktime is absent/premature. */
         val cltvValid: Boolean = true,
+        /** H-1 (2026-12-17 audit): false when the expected LOCAL role key is
+         *  not committed in the script. Default true = legacy callers that
+         *  pass no [expectedRoleKeyHex] keep their exact behavior. */
+        val roleKeyAnchored: Boolean = true,
     ) {
-        val ok: Boolean get() = arbKeyInScript && addressMatches && scriptIs2of3 && templateMatches && cltvValid
+        val ok: Boolean get() = arbKeyInScript && addressMatches && scriptIs2of3 && templateMatches && cltvValid && roleKeyAnchored
     }
 
     fun verify(
@@ -40,6 +44,7 @@ object EscrowScriptGate {
         expectedTemplate: EscrowScriptTemplate = EscrowScriptTemplate.MULTISIG_2OF3_V0,
         expectedSellerPubKeyHex: String? = null,
         maturityFloorMs: Long? = null,
+        expectedRoleKeyHex: String? = null,
     ): Verdict {
         return try {
             val program = hexToBytes(redeemScriptHex)
@@ -75,12 +80,19 @@ object EscrowScriptGate {
                 "SEGWIT" -> SegwitAddress.fromProgram(net, 0, Sha256Hash.hash(program)).toBech32()
                 else -> LegacyAddress.fromScriptHash(net, CryptoUtils.sha256hash160(program)).toBase58()
             }
+            // H-1 (2026-12-17 audit): the script must commit THIS device's own
+            // escrow key before fiat is committed — a tampered counterparty
+            // build cannot swap the buyer (or seller) slot for a key it
+            // controls. Computed from the already-parsed program.
+            val roleKeyAnchored = expectedRoleKeyHex.isNullOrBlank() ||
+                containsKeyInProgram(program, expectedRoleKeyHex)
             Verdict(
                 arbKeyInScript,
                 derived.equals(fundingAddress.trim(), ignoreCase = true),
                 scriptIs2of3,
                 templateMatches,
                 cltvValid,
+                roleKeyAnchored,
             )
         } catch (e: Exception) {
             Verdict(false, false, false)
@@ -98,14 +110,20 @@ object EscrowScriptGate {
     fun containsKey(redeemScriptHex: String, pubKeyHex: String): Boolean {
         return try {
             val program = hexToBytes(redeemScriptHex)
-            if (program.isEmpty()) return false
-            val expectedXOnly = xOnly(pubKeyHex)
-            expectedXOnly.isNotEmpty() &&
-                committedKeyXOnly(Script(program)).contains(expectedXOnly)
+            if (program.isEmpty()) false else containsKeyInProgram(program, pubKeyHex)
         } catch (_: Exception) {
             false
         }
     }
+
+    /** H-1: bytes-based anchor check for callers that already parsed the script. */
+    internal fun containsKeyInProgram(program: ByteArray, pubKeyHex: String): Boolean =
+        try {
+            val expectedXOnly = xOnly(pubKeyHex)
+            expectedXOnly.isNotEmpty() && committedKeyXOnly(Script(program)).contains(expectedXOnly)
+        } catch (_: Exception) {
+            false
+        }
 
     /**
      * x-only hex of every 33-byte compressed pubkey committed in [script].

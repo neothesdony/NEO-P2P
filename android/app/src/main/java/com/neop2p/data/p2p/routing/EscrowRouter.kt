@@ -204,6 +204,7 @@ class EscrowRouter @Inject constructor(
             arbPubKeyHex: String,
             expectedSellerPubKeyHex: String? = null,
             maturityFloorMs: Long? = null,
+            expectedRoleKeyHex: String? = null,
         ): Boolean {
             if (!localScript.isNullOrBlank()) return false
             if (remoteScript.isNullOrBlank()) return false
@@ -217,6 +218,9 @@ class EscrowRouter @Inject constructor(
                 expectedTemplate = expectedTemplate ?: EscrowScriptTemplate.MULTISIG_2OF3_V0,
                 expectedSellerPubKeyHex = expectedSellerPubKeyHex,
                 maturityFloorMs = maturityFloorMs,
+                // H-1 (2026-12-17 audit): a remote script that does not commit
+                // THIS device's role key is never adopted.
+                expectedRoleKeyHex = expectedRoleKeyHex,
             ).ok
         }
 
@@ -369,6 +373,9 @@ class EscrowRouter @Inject constructor(
                             arbPubKeyHex = NeoP2PConfig.ARBITRATOR_PUBKEY,
                             expectedSellerPubKeyHex = obj["seller_pubkey_hex"]?.jsonPrimitive?.content,
                             maturityFloorMs = offerLockedAt,
+                            // H-1: the mirror adopts a script only when it
+                            // commits this device's own key.
+                            expectedRoleKeyHex = identityManager.getBitcoinPubKeyHex(),
                         )
                     },
                     funded_amount_sats = obj["funded_amount_sats"]?.jsonPrimitive?.content?.toLongOrNull(),
@@ -472,6 +479,9 @@ class EscrowRouter @Inject constructor(
                             local.created_at,
                             localIsCreator,
                         ),
+                        // H-1: refresh adopts a script only when it commits
+                        // this device's own key.
+                        expectedRoleKeyHex = identityManager.getBitcoinPubKeyHex(),
                     )
                 ) obj["redeem_script_hex"]?.jsonPrimitive?.content else local.redeem_script_hex,
                 funded_amount_sats = obj["funded_amount_sats"]?.jsonPrimitive?.content?.toLongOrNull()

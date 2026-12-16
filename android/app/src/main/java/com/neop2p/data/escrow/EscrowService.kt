@@ -1636,6 +1636,17 @@ class EscrowService @Inject constructor(
             val cltvLocktime = EscrowScripts.locktimeFor(createdAt)
             val template = EscrowScriptTemplate.MULTISIG_2OF3_CLTV_V1
             val redeemScript = EscrowScripts.build(template, buyerKey, sellerKey, arbKey, cltvLocktime)
+            // H-1 defense-in-depth: the constructed script MUST commit the
+            // buyer key we were given (catches honest-client regressions).
+            if (!EscrowScriptGate.containsKey(
+                    redeemScript.getProgram().joinToString("") { "%02x".format(it) },
+                    buyerPubKeyHex
+                )
+            ) {
+                return@withContext Result.failure(
+                    IllegalStateException("Internal error: buyer key missing from constructed redeem script")
+                )
+            }
             val fundingAddress = EscrowScripts.address(redeemScript, fundingScriptType, NET_PARAMS)
 
             // Network (miner) fee the payout tx will pay on-chain. Estimated
@@ -2703,6 +2714,12 @@ class EscrowService @Inject constructor(
             expectedTemplate = template,
             expectedSellerPubKeyHex = entity.seller_pubkey_hex,
             maturityFloorMs = floor,
+            // H-1 (2026-12-17 audit): the script must commit THIS device's
+            // own escrow key. A tampered counterparty build that swaps the
+            // buyer (or seller) slot for a self-controlled key is caught
+            // here — before markPaid, not at payout time. Legacy pre-C1 rows
+            // lacking this key fail closed (pre-v27 policy).
+            expectedRoleKeyHex = identityManager.getBitcoinPubKeyHex(),
         )
     }
 
