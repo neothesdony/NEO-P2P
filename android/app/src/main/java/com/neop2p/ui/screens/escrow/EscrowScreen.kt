@@ -1799,11 +1799,14 @@ private fun EscrowContent(
             // once the V1 maturity has passed and the trade is still live, so a
             // stalled escrow can never strand the deposit forever. The
             // broadcast is irreversible, hence the confirm dialog.
+            // H-2 (2026-12-17 audit): disputed_at is passed so the button stays
+            // hidden while a dispute is fresh (recovery = maturity + 14d grace).
             if (EscrowRecoveryPolicy.canRecover(
                     escrow.status,
                     isRole == EscrowRole.SELLER,
                     System.currentTimeMillis(),
-                    escrow.cltvLocktime
+                    escrow.cltvLocktime,
+                    escrow.disputedAt
                 )
             ) {
                 Spacer(Modifier.height(8.dp))

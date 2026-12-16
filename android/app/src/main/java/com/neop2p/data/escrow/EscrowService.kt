@@ -3443,9 +3443,18 @@ class EscrowService @Inject constructor(
             }
             val status = EscrowStatus.valueOf(entity.status)
             val isSeller = roleFor(entity) == EscrowRole.SELLER
-            if (!EscrowRecoveryPolicy.canRecover(status, isSeller, System.currentTimeMillis(), entity.cltv_locktime)) {
+            // H-2 (2026-12-17 audit): disputed_at is passed so a live dispute
+            // blocks recovery until maturity + grace; a legacy row without it
+            // fails closed.
+            if (!EscrowRecoveryPolicy.canRecover(
+                    status, isSeller, System.currentTimeMillis(), entity.cltv_locktime, entity.disputed_at
+                )
+            ) {
                 return@withContext Result.failure(
-                    IllegalStateException("Recovery is not available yet (maturity not reached or trade finished)")
+                    IllegalStateException(
+                        "Recovery is not available yet (maturity not reached, or the " +
+                            "dispute grace period has not elapsed)"
+                    )
                 )
             }
             val locktime = entity.cltv_locktime

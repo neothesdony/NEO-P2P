@@ -34,24 +34,46 @@ object EscrowStatusPolicy {
  * (never after RELEASED / REFUNDED / CANCELLED) and only for a V1 escrow — a
  * null locktime is a legacy V0 script with no escape branch.
  *
+ * H-2 (2026-12-17 audit): a DISPUTED escrow is NOT recoverable at maturity
+ * alone — it waits for maturity PLUS [DISPUTE_RECOVERY_GRACE_MS] so a stalling
+ * seller cannot reclaim the deposit while the dispute is fresh (the 30-day
+ * cliff made arbitration moot). Undisputed live states still recover AT
+ * maturity (the C9 anti-stranding guarantee is preserved).
+ *
  * Pure and Android-free so it is unit-testable without Room.
  */
 object EscrowRecoveryPolicy {
 
+    /**
+     * H-2 (2026-12-17 audit): the post-maturity dispute grace. `disputed_at
+     * == null` on a DISPUTED row (pre-v28 legacy) fails closed: no trustworthy
+     * anchor, no recovery.
+     */
+    const val DISPUTE_RECOVERY_GRACE_MS: Long = 14L * 24 * 60 * 60 * 1000
+
     private val LIVE = setOf(
         EscrowStatus.FUNDED,
         EscrowStatus.PAYMENT_PENDING,
-        EscrowStatus.RECEIPT_SENT,
-        EscrowStatus.DISPUTED
+        EscrowStatus.RECEIPT_SENT
     )
 
     fun canRecover(
         status: EscrowStatus,
         isSeller: Boolean,
         nowMs: Long,
-        cltvLocktime: Long?
-    ): Boolean =
-        isSeller && cltvLocktime != null && nowMs / 1000 >= cltvLocktime && status in LIVE
+        cltvLocktime: Long?,
+        disputedAtMs: Long? = null,
+        graceMs: Long = DISPUTE_RECOVERY_GRACE_MS,
+    ): Boolean {
+        if (!isSeller || cltvLocktime == null) return false
+        if (nowMs / 1000 < cltvLocktime) return false
+        return when (status) {
+            in LIVE -> true
+            EscrowStatus.DISPUTED ->
+                disputedAtMs != null && nowMs >= cltvLocktime * 1000 + graceMs
+            else -> false
+        }
+    }
 }
 
 /**
