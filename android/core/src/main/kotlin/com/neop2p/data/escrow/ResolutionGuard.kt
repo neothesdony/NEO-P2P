@@ -1,7 +1,9 @@
 package com.neop2p.data.escrow
 
+import org.bitcoinj.base.Sha256Hash
 import org.bitcoinj.core.NetworkParameters
 import org.bitcoinj.core.Transaction
+import org.bitcoinj.core.TransactionOutPoint
 
 /**
  * Destination/output guard for arbitration transactions (F2, 2026-09-12).
@@ -89,6 +91,30 @@ object ResolutionGuard {
             return Verdict(false, "buyer receives $buyerPaid sats — below trade amount ${e.tradeSats}")
         }
         return Verdict(true)
+    }
+
+    /**
+     * M-3 (2026-12-17 audit): the input pin the output guards never had.
+     * A resolution tx (arbitrator-supplied `signed_tx_hex`), an adopted
+     * remote psbt, or a locally signed payout must spend THIS escrow's
+     * recorded funding output — never any other outpoint. The output verdicts
+     * remain; this closes the "outputs-only" gap that made
+     * [validateRelease]/[validateRefund] insufficient as "terminal protection".
+     * Every escrow spend has exactly ONE input, so ALL inputs must equal the
+     * recorded outpoint (a tx smuggling an extra input fails closed).
+     * Fails closed on missing funding fields.
+     */
+    fun verifyInput(tx: Transaction, fundingTxId: String?, fundingVout: Long): Verdict {
+        if (fundingTxId.isNullOrBlank()) return Verdict(false, "no funding txid recorded")
+        if (tx.inputs.isEmpty()) return Verdict(false, "transaction has no inputs")
+        return try {
+            val expected = TransactionOutPoint(fundingVout, Sha256Hash.wrap(fundingTxId))
+            val mismatch = tx.inputs.firstOrNull { it.outpoint != expected }
+            if (mismatch == null) Verdict(true)
+            else Verdict(false, "spends ${mismatch.outpoint} — expected the escrow funding output $expected")
+        } catch (e: Exception) {
+            Verdict(false, "input pin check failed: ${e.message}")
+        }
     }
 
     /**

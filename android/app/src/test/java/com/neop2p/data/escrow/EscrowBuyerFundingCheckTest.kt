@@ -2,6 +2,7 @@ package com.neop2p.data.escrow
 
 import com.neop2p.data.escrow.ChainMonitor.TxInfo
 import com.neop2p.data.escrow.ChainMonitor.TxOutput
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,5 +42,18 @@ class EscrowBuyerFundingCheckTest {
             info(blockTime = 1_000L), 1, trustedAnchorMs = 2_000_000_000_000L
         )
         assertFalse(r.ok)
+    }
+
+    @Test fun `checkBuyerFunding reports the on-chain vout of the qualifying deposit`() {
+        // M-3 (2026-12-17 audit): the buyer's input pin is self-verified —
+        // report the vout of the on-chain-qualifying output for persistence.
+        val r = EscrowService.checkBuyerFunding(
+            "txid", addr, 100_000L,
+            listOf(TxOutput("bc1qother", 50_000L, 0), TxOutput(addr, 150_000L, 2)),
+            info(), 1, trustedAnchorMs = null
+        )
+        assertTrue(r.ok)
+        assertEquals(2, r.vout)
+        assertEquals(150_000L, r.fundedValueSats)
     }
 }

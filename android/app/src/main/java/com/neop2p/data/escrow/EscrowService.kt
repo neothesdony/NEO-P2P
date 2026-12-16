@@ -500,7 +500,15 @@ class EscrowService @Inject constructor(
             o.scriptPubkeyAddress.equals(address, ignoreCase = true) && o.valueSats >= amountSats
         }?.valueSats
 
-        data class BuyerFundingCheck(val ok: Boolean, val fundedValueSats: Long?, val reason: String = "")
+        data class BuyerFundingCheck(
+            val ok: Boolean,
+            val fundedValueSats: Long?,
+            val reason: String = "",
+            /** M-3 (2026-12-17 audit): the on-chain vout of the qualifying
+             *  deposit — set on success only; the buyer's input pin is
+             *  self-verified from this, never peer-claimed. */
+            val vout: Int? = null,
+        )
 
         /**
          * 2026-09-26: the BUYER must independently verify the deposit before
@@ -529,7 +537,7 @@ class EscrowService @Inject constructor(
             if (trustedAnchorMs != null && fundingTxIsStale(txInfo.blockTimeSec, txInfo.confirmed, trustedAnchorMs)) {
                 return BuyerFundingCheck(false, null, "funding tx predates the local match")
             }
-            return BuyerFundingCheck(true, value)
+            return BuyerFundingCheck(true, value, vout = vout)
         }
 
         /**
@@ -2167,7 +2175,17 @@ class EscrowService @Inject constructor(
 
             val txHex = entity.psbt_unsigned?.toString(Charsets.UTF_8)
                 ?: return@withContext Result.failure(Exception("No unsigned payout tx stored"))
-            val verdict = signingIntegrityVerdict(entity, parseTx(txHex))
+            // M-3 (2026-12-17 audit): the payout must spend THIS escrow's
+            // recorded funding output — parse once, pin the input, then run
+            // the destination verdict on the same tx instance.
+            val tx = parseTx(txHex)
+            val pin = ResolutionGuard.verifyInput(tx, entity.funding_tx_id, entity.funding_vout)
+            if (!pin.ok) {
+                return@withContext Result.failure(
+                    SecurityException("Refusing to sign a payout with the wrong input: ${pin.reason}")
+                )
+            }
+            val verdict = signingIntegrityVerdict(entity, tx)
             if (!verdict.ok) {
                 return@withContext Result.failure(
                     SecurityException("Refusing to sign a payout that failed the destination gate: ${verdict.reason}")
@@ -2216,7 +2234,17 @@ class EscrowService @Inject constructor(
 
             val txHex = entity.psbt_unsigned?.toString(Charsets.UTF_8)
                 ?: return@withContext Result.failure(Exception("No unsigned payout tx stored"))
-            val verdict = signingIntegrityVerdict(entity, parseTx(txHex))
+            // M-3 (2026-12-17 audit): the payout must spend THIS escrow's
+            // recorded funding output — parse once, pin the input, then run
+            // the destination verdict on the same tx instance.
+            val tx = parseTx(txHex)
+            val pin = ResolutionGuard.verifyInput(tx, entity.funding_tx_id, entity.funding_vout)
+            if (!pin.ok) {
+                return@withContext Result.failure(
+                    SecurityException("Refusing to sign a payout with the wrong input: ${pin.reason}")
+                )
+            }
+            val verdict = signingIntegrityVerdict(entity, tx)
             if (!verdict.ok) {
                 return@withContext Result.failure(
                     SecurityException("Refusing to sign a payout that failed the destination gate: ${verdict.reason}")
@@ -2459,6 +2487,14 @@ class EscrowService @Inject constructor(
                 ?: return@withContext Result.failure(Exception("No redeem script stored"))
             val redeemScript = Script(hexToBytes(redeemScriptHex))
             val tx = parseTx(txHex)
+            // M-3 (2026-12-17 audit): even the creator's own payout must spend
+            // the recorded funding output.
+            val pin = ResolutionGuard.verifyInput(tx, entity.funding_tx_id, entity.funding_vout)
+            if (!pin.ok) {
+                return@withContext Result.failure(
+                    SecurityException("Payout input pin failed: ${pin.reason} — funds NOT moved")
+                )
+            }
 
             // Assemble a valid 2-of-3 spend (buyer + seller + arbitrator, in
             // redeem-script pubkey order), filling both buyer & seller slots
@@ -2774,8 +2810,16 @@ class EscrowService @Inject constructor(
                     SecurityException("Deposit not verified on-chain: ${check.reason}")
                 )
             }
-            val updated = if (entity.funded_amount_sats != check.fundedValueSats) {
-                entity.copy(funded_amount_sats = check.fundedValueSats)
+            val updated = if (entity.funded_amount_sats != check.fundedValueSats ||
+                (check.vout != null && check.vout.toLong() != entity.funding_vout)
+            ) {
+                entity.copy(
+                    funded_amount_sats = check.fundedValueSats,
+                    // M-3 (2026-12-17 audit): persist the independently
+                    // on-chain-verified vout so the buyer's input pin is
+                    // self-verified, not peer-claimed.
+                    funding_vout = check.vout?.toLong() ?: entity.funding_vout,
+                )
             } else entity
             if (updated !== entity) db.escrowDao().upsert(updated)
             Result.success(updated.toDomain())
@@ -3164,6 +3208,15 @@ class EscrowService @Inject constructor(
                         ).tx
                     }
                 }
+            }
+
+            // M-3 (2026-12-17 audit): the resolution tx must spend THIS
+            // escrow's funding output — never any other outpoint.
+            val inputPin = ResolutionGuard.verifyInput(tx, entity.funding_tx_id, entity.funding_vout)
+            if (!inputPin.ok) {
+                return@withContext Result.failure(
+                    SecurityException("Resolution blocked: ${inputPin.reason} — funds NOT moved")
+                )
             }
 
             // F2: verify destinations against the LOCAL attested values (role

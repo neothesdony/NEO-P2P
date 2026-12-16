@@ -141,4 +141,22 @@ class ResolutionGuardTest {
             ).ok
         )
     }
+
+    @Test fun `verifyInput accepts the recorded funding outpoint and rejects any other`() {
+        // M-3 (2026-12-17 audit): the input pin the output guards never had —
+        // a resolution/psbt must spend THIS escrow's recorded funding output.
+        val tx = Transaction(net)
+        val outpoint = TransactionOutPoint(1L, Sha256Hash.wrap("0".repeat(64)))
+        tx.addInput(TransactionInput(tx, ScriptBuilder.createEmpty().program, outpoint, 0xfffffffeL))
+        assertTrue(ResolutionGuard.verifyInput(tx, "0".repeat(64), 1L).ok)
+        assertFalse(ResolutionGuard.verifyInput(tx, "0".repeat(64), 2L).ok)
+        assertFalse(ResolutionGuard.verifyInput(tx, "1".repeat(64), 1L).ok)
+        assertFalse(ResolutionGuard.verifyInput(tx, null, 1L).ok)
+        assertFalse(ResolutionGuard.verifyInput(tx, "", 1L).ok)
+    }
+
+    @Test fun `verifyInput rejects a tx with no inputs`() {
+        val tx = Transaction(net)
+        assertFalse(ResolutionGuard.verifyInput(tx, "0".repeat(64), 0L).ok)
+    }
 }

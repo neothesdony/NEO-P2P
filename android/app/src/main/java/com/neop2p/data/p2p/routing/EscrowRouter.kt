@@ -11,6 +11,7 @@ import com.neop2p.data.local.entity.EscrowEntity
 import com.neop2p.data.p2p.IdentityManager
 import com.neop2p.data.escrow.EscrowService
 import com.neop2p.data.escrow.ReleaseIntegrity
+import com.neop2p.data.escrow.ResolutionGuard
 import com.neop2p.domain.model.EscrowStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.jsonPrimitive
@@ -423,7 +424,11 @@ class EscrowRouter @Inject constructor(
                     obj["funding_address"]?.jsonPrimitive?.content, local.funding_address, localIsCreator
                 ),
                 funding_tx_id = mergeRemoteField(obj["funding_tx_id"]?.jsonPrimitive?.content, local.funding_tx_id),
-                funding_vout = obj["funding_vout"]?.jsonPrimitive?.content?.toLongOrNull() ?: local.funding_vout,
+                // M-3 (2026-12-17 audit): creator-owned like its siblings —
+                // a remote echo must never flip the row's recorded vout.
+                funding_vout = mergeCreatorOwnedLong(
+                    obj["funding_vout"]?.jsonPrimitive?.content, local.funding_vout, localIsCreator
+                ),
                 // Creator-owned economy fields (2026-09-27): the seller can
                 // re-estimate the network fee or switch funding type while
                 // FUNDING, which changes deposit_sats + trade_sats alongside
@@ -507,7 +512,7 @@ class EscrowRouter @Inject constructor(
                     val remoteHex = obj["psbt_hex"]?.jsonPrimitive?.content
                     val acceptable = shouldAdoptRemotePsbt(localIsCreator, remoteHex) && runCatching {
                         val candidateTx = com.neop2p.data.escrow.EscrowCodec.parseTx(remoteHex!!)
-                        ReleaseIntegrity.verdict(
+                        val destinationsOk = ReleaseIntegrity.verdict(
                             ReleaseIntegrity.Arguments(
                                 buyerBtcAddress = local.buyer_btc_address,
                                 buyerPubkeyHex = local.buyer_pubkey_hex,
@@ -521,12 +526,18 @@ class EscrowRouter @Inject constructor(
                                 net = escrowService.networkParameters()
                             )
                         ).ok
+                        // M-3 (2026-12-17 audit): the adopted psbt must spend
+                        // THIS row's funding output — never any other outpoint.
+                        val inputOk = ResolutionGuard.verifyInput(
+                            candidateTx, local.funding_tx_id, local.funding_vout
+                        ).ok
+                        destinationsOk && inputOk
                     }.getOrDefault(false)
                     if (acceptable) {
                         psbtHexToBlob(remoteHex!!)
                     } else {
                         if (!localIsCreator && !remoteHex.isNullOrBlank()) {
-                            Log.w(TAG, "Dropped remote psbt for $escrowId: failed the payout destination verdict")
+                            Log.w(TAG, "Dropped remote psbt for $escrowId: failed the payout input/destination verdict")
                         }
                         local.psbt_unsigned
                     }
