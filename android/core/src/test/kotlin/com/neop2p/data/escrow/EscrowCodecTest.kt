@@ -11,6 +11,8 @@ import org.bitcoinj.script.ScriptBuilder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,6 +59,26 @@ class EscrowCodecTest {
         tx.addOutput(Coin.valueOf(50_000L), LegacyAddress.fromKey(net, ECKey()))
         val hex = tx.bitcoinSerialize().joinToString("") { "%02x".format(it) }
         assertEquals(tx.getTxId(), EscrowCodec.parseTx(hex).getTxId())
+    }
+
+    @Test
+    fun `parseTx rejects odd-length and non-hex input instead of parsing garbage`() {
+        // L-5 (2026-12-17 audit): the lenient decoder threw
+        // StringIndexOutOfBoundsException on odd length and produced garbage
+        // bytes on invalid chars — malformed wire data must surface as a clean
+        // IllegalArgumentException, never a parsed-garbage transaction.
+        assertThrows(IllegalArgumentException::class.java) { EscrowCodec.parseTx("0") }
+        assertThrows(IllegalArgumentException::class.java) { EscrowCodec.parseTx("zz") }
+        assertThrows(IllegalArgumentException::class.java) { EscrowCodec.parseTx("304") }
+    }
+
+    @Test
+    fun `hexToBytesStrict rejects malformed hex and accepts valid hex`() {
+        assertNull(EscrowCodec.hexToBytesStrict("abc"))   // odd length
+        assertNull(EscrowCodec.hexToBytesStrict("0x10"))  // non-hex chars
+        assertNull(EscrowCodec.hexToBytesStrict("zz"))
+        assertArrayEquals(byteArrayOf(0x10, 0x2A), EscrowCodec.hexToBytesStrict("102a"))
+        assertArrayEquals(ByteArray(0), EscrowCodec.hexToBytesStrict(""))
     }
 
     @Test

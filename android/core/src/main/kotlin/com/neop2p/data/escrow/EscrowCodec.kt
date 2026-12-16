@@ -41,14 +41,34 @@ object EscrowCodec {
         return pub.joinToString("") { "%02x".format(it) }
     }
 
+    /** L-5 (2026-12-17 audit): strict hex decode — odd length or any non-hex
+     *  character is an error, never silent truncation / garbage bytes. */
+    fun hexToBytesStrict(hex: String): ByteArray? {
+        if (hex.length % 2 != 0) return null
+        val data = ByteArray(hex.length / 2)
+        for (i in data.indices) {
+            val hi = Character.digit(hex[i * 2], 16)
+            val lo = Character.digit(hex[i * 2 + 1], 16)
+            if (hi < 0 || lo < 0) return null
+            data[i] = ((hi shl 4) or lo).toByte()
+        }
+        return data
+    }
+
     /**
      * Parse a broadcast-ready transaction from raw hex. bitcoinj 0.17 removed
      * the `Transaction(NetworkParameters, byte[])` constructor; `Transaction.read`
      * is the supported entry point and does not need network params for the
      * sighash/verification logic used here.
+     *
+     * L-5 (2026-12-17 audit): strict — malformed hex throws
+     * [IllegalArgumentException] instead of parsing garbage bytes (callers
+     * already wrap in runCatching / try-catch and fail closed).
      */
     fun parseTx(hex: String): Transaction =
-        Transaction.read(java.nio.ByteBuffer.wrap(hexToBytes(hex)))
+        hexToBytesStrict(hex)?.let { bytes ->
+            Transaction.read(java.nio.ByteBuffer.wrap(bytes))
+        } ?: throw IllegalArgumentException("Malformed transaction hex")
 
     /** Lexicographic (unsigned byte) comparison — mirrors ECKey.PUBKEY_COMPARATOR. */
     fun compareBytes(a: ByteArray, b: ByteArray): Int {

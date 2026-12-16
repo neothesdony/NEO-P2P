@@ -15,7 +15,6 @@ import com.neop2p.domain.model.EscrowStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.jsonPrimitive
 import org.bitcoinj.core.NetworkParameters
-import org.bitcoinj.core.Transaction
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -248,14 +247,6 @@ class EscrowRouter @Inject constructor(
             //   I am the creator (seller) and the sender is the matched (buyer).
             return (offerCreatorPeerId == senderPeerId && offerMatchedPeerId == myPeerId) ||
                 (offerMatchedPeerId == senderPeerId && offerCreatorPeerId == myPeerId)
-        }
-
-        private fun hexToBytes(hex: String): ByteArray {
-            val data = ByteArray(hex.length / 2)
-            for (i in hex.indices step 2) {
-                data[i / 2] = ((Character.digit(hex[i], 16) shl 4) + Character.digit(hex[i + 1], 16)).toByte()
-            }
-            return data
         }
     }
 
@@ -505,7 +496,7 @@ class EscrowRouter @Inject constructor(
                 psbt_unsigned = run {
                     val remoteHex = obj["psbt_hex"]?.jsonPrimitive?.content
                     val acceptable = shouldAdoptRemotePsbt(localIsCreator, remoteHex) && runCatching {
-                        val candidateTx = Transaction.read(java.nio.ByteBuffer.wrap(hexToBytes(remoteHex!!)))
+                        val candidateTx = com.neop2p.data.escrow.EscrowCodec.parseTx(remoteHex!!)
                         ReleaseIntegrity.verdict(
                             ReleaseIntegrity.Arguments(
                                 buyerBtcAddress = local.buyer_btc_address,

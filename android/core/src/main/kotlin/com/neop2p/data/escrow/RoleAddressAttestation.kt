@@ -31,8 +31,11 @@ object RoleAddressAttestation {
 
     fun verify(publicKeyHex: String, kind: String, scopeId: String, address: String, sigHex: String): Boolean {
         return try {
+            // L-5 (2026-12-17 audit): strict decode — malformed sigHex fails
+            // before any EC math instead of feeding garbage bytes to the DER parser.
+            val sigBytes = EscrowCodec.hexToBytesStrict(sigHex) ?: return false
             val hash = Sha256Hash.wrap(Sha256Hash.hash(message(kind, scopeId, address)))
-            val sig = ECKey.ECDSASignature.decodeFromDER(hexToBytes(sigHex))
+            val sig = ECKey.ECDSASignature.decodeFromDER(sigBytes)
             candidates(publicKeyHex).any { ECKey.fromPublicOnly(it).verify(hash, sig) }
         } catch (e: Exception) {
             false
