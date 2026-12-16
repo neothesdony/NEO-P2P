@@ -87,6 +87,17 @@ object DoubleRatchet {
         headerBytes: ByteArray,
     ): RatchetState {
         val header = RatchetEnvelope.decodeHeader(headerBytes)
+        // M-1 (2026-12-17 audit): a replayed/duplicate ratchet_init (LXMF
+        // DIRECT retry, offline-queue drain) must be a NO-OP. Re-running the
+        // DH step from the post-init state (dhSelfPriv is already the rotated
+        // send key) derives a different root and permanently desynchronises
+        // the receive chain — every later message then fails AEAD. The
+        // dhPub-equality check mirrors the guard decrypt() applies. The first
+        // legitimate init has an empty dhRemotePub and/or recvChainKey, so
+        // the guard never triggers on a real handshake.
+        if (header.dhPub.contentEquals(state.dhRemotePub) && state.recvChainKey.isNotEmpty()) {
+            return state
+        }
         var next = receiveRatchet(state, header)
         if (next.sendChainKey.isNotEmpty()) return next
         next = sendRatchet(next, header.dhPub)

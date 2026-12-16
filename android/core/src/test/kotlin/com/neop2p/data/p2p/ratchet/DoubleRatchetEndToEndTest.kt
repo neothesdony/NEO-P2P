@@ -1,6 +1,7 @@
 package com.neop2p.data.p2p.ratchet
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -114,6 +115,48 @@ class DoubleRatchetEndToEndTest {
         assertThrows(Exception::class.java) {
             DoubleRatchet.decrypt(alice.state!!, sessionId, "bob", "offer", e3)
         }
+    }
+
+    @Test
+    fun `replayed ratchet_init is a no-op and the session still converges`() {
+        // M-1 (2026-12-17 audit): LXMF DIRECT retries / offline-queue drains
+        // can deliver the SAME ratchet_init twice. Re-running the DH step from
+        // the post-init state (dhSelfPriv is already the rotated send key)
+        // derives a different root and permanently desynchronises the receive
+        // chain — every later message fails AEAD. The replay must be a no-op.
+        val alice = party("alice", 1)
+        val bob = party("bob", 2)
+        val aliceBundle = makeBundle(alice)
+        val bobBundle = makeBundle(bob)
+
+        val skA = x3dh(alice, bobBundle)
+        val (aPriv, aPub) = DoubleRatchet.generateDhKeyPair()
+        alice.state = DoubleRatchet.initiatorState(skA, aPriv, aPub, bobBundle.spkPub)
+        val header = RatchetEnvelope.encodeHeader(RatchetHeader(aPub, 0, 0))
+
+        val skB = x3dh(bob, aliceBundle)
+        bob.state = DoubleRatchet.responderState(skB, bob.spkPriv, bob.spkPub)
+        val afterFirst = DoubleRatchet.processRatchetInit(bob.state!!, "alice|bob", "alice", header)
+        bob.state = afterFirst
+
+        // Replay: identical header (LXMF retry / offline-queue drain).
+        val afterReplay = DoubleRatchet.processRatchetInit(afterFirst, "alice|bob", "alice", header)
+        assertEquals(
+            RatchetCodec.encode(afterFirst).joinToString("") { "%02x".format(it) },
+            RatchetCodec.encode(afterReplay).joinToString("") { "%02x".format(it) }
+        )
+
+        // The session must still work: responder sends, initiator decrypts,
+        // and the next DH ratchet turn still converges.
+        val sessionId = RatchetAad.sessionId("alice", "bob")
+        val (bobNext, env1) = DoubleRatchet.encrypt(afterReplay, sessionId, "bob", "offer", "hello".toByteArray())
+        val (initiatorNext, plain) = DoubleRatchet.decrypt(alice.state!!, sessionId, "bob", "offer", env1)
+        assertArrayEquals("hello".toByteArray(), plain)
+        // Full convergence after the replayed init: Alice replies on her
+        // ratcheted chain, Bob decrypts.
+        val (alice2, env2) = DoubleRatchet.encrypt(initiatorNext, sessionId, "alice", "offer", "hi".toByteArray())
+        val (bob2, p2) = DoubleRatchet.decrypt(bobNext, sessionId, "alice", "offer", env2)
+        assertArrayEquals("hi".toByteArray(), p2)
     }
 
     @Test
