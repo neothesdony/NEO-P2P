@@ -128,7 +128,7 @@ Forward-only, no-downgrade: `FUNDING → FUNDED → [SIGNED] → PAYMENT_PENDING
 
 - `ChainMonitor` is a fail-closed rotation facade over an ordered `ExplorerProvider` list (`ExplorerRegistry`) — public API unchanged, so every call site is untouched. **MAINNET:** mempool.space → blockstream.info → mempool.emzy.de → btcscan.org (Esplora minus `/v1/fees/recommended`) → blockchain.com (tx/UTXO/broadcast only) → bitcoiner.live (registered but DISABLED — CC BY-NC-SA). **TESTNET4:** mempool.emzy.de first with `ALL_BUT_ADDRESS` (its testnet4 `/address/...` is 404 but `/tx`, `/outspends`, fees and tip are 200 — verified 2026-09-25), then mempool.bitmixlist.org (full mirror, Tor-reachable) then mempool.space (full mirror; its clearnet host does not answer Tor exit traffic — 2026-09-25). A provider that fails any check returns `null` — never a guessed value — because these answers feed escrow funding verification and fee math. New hosts are certificate-pinned in `ExplorerPins`; cloverpool.com/btc.com are outbound links only (`TxExplorerLinks`). Dropped after live checks: mempool.observer, mempool.jhoenicke.de, blockchair.com, CoinCap, DefiLlama.
 - `MarketPriceService` (`data/market/`) resolves BTC/IDR from CoinGecko then CoinPaprika (both IDR-native, no FX step), cached 5 min (`MARKET_PRICE_STALE_MS`); `null` when unavailable, so Create Offer leaves the price blank rather than prefill a stale value.
-- CI gate `.github/scripts/check-http-chokepoint.sh`: only `di/AppModule.kt` and `data/escrow/ChainMonitor.kt` may construct an HTTP client, so a new bespoke client cannot bypass the explorer allow-list / fail-closed behaviour.
+- Gate script `.github/scripts/check-http-chokepoint.sh` (run by hand since the 2026-12-17 CI removal): only `di/AppModule.kt` and `data/escrow/ChainMonitor.kt` may construct an HTTP client, so a new bespoke client cannot bypass the explorer allow-list / fail-closed behaviour.
 
 ## Reputation (2026-09-04)
 
@@ -200,7 +200,7 @@ Single-context layout: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain
 
 ## CI
 
-`.github/workflows/ci.yml` is the active pipeline (build + unit tests + lint + dependency scan + `.github/scripts/check-http-chokepoint.sh` + 16 KB alignment check). `android-ci.yml` and `ios-ci.yml` are stale/legacy. iOS is not in the active build.
+CI was REMOVED 2026-12-17 (owner decision: not needed — Actions had been disabled repo-wide, so the pipeline never actually ran before that day). All verification is local: the **Commands** matrix + **Verify after changes** above. `.github/workflows/release.yml` (manual `workflow_dispatch` release builder) is kept. The gate scripts under `.github/scripts/` (`check-http-chokepoint.sh`, `check-network-invariant.sh`, `build-forks.sh`) stay runnable by hand, e.g. `bash .github/scripts/check-network-invariant.sh main` from the repo root. iOS is not in any build.
 
 ## Sub-module instruction files
 

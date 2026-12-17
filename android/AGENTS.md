@@ -49,7 +49,7 @@ Embedded Tor routes the app's **clearnet HTTP chokepoint** through an HTTP CONNE
 
 ## Work Guidance
 
-- compileSdk **37.2** (`compileSdk = 37` + `compileSdkMinor = 2`), targetSdk 36, min SDK 26, Compose BOM 2026.12.00, Kotlin 2.4.20. `compileSdkMinor = 2` is forced by `tor-android:0.4.9.18.1`, whose AAR metadata declares `minCompileMinorSdk=2` — the AAR check fails below it. CI (and any build machine) needs **SDK Platform 37.2** installed.
+- compileSdk **37.2** (`compileSdk = 37` + `compileSdkMinor = 2`), targetSdk 36, min SDK 26, Compose BOM 2026.12.00, Kotlin 2.4.20. `compileSdkMinor = 2` is forced by `tor-android:0.4.9.18.1`, whose AAR metadata declares `minCompileMinorSdk=2` — the AAR check fails below it. Any build machine needs **SDK Platform 37.2** installed.
 - Hilt for DI, Room with KSP for local persistence
 - All P2P identity derived from BIP-39/32 mnemonic seed phrase
 - `DebugNetworkGate` (in `:core`, enforced in `MainActivity`) fails closed: a debuggable build compiled with `NETWORK="mainnet"` shows a blocking `DebugNetworkBlockedScreen` instead of starting.
