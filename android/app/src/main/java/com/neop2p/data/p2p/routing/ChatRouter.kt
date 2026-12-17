@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 class ChatRouter @Inject constructor(
     private val signal: SignalProtocol,
@@ -448,17 +450,16 @@ data class PaymentReceiptRejectPayload(
     val reason: String,
     val note: String = ""
 ) {
-    fun toJson(): String {
-        val sb = StringBuilder()
-        sb.append("{\"type\":\"payment_receipt_reject\",")
-        sb.append("\"reference\":\"").append(reference).append("\",")
-        sb.append("\"reason\":\"").append(reason).append("\"")
-        if (note.isNotBlank()) {
-            sb.append(",\"note\":\"").append(note.replace("\"", "'")).append("\"")
-        }
-        sb.append("}")
-        return sb.toString()
-    }
+    /** I-3 (2026-12-17 audit): proper JSON escaping — the old
+     *  `note.replace("\"", "'")` stripping CORRUPTED the note (quotes were
+     *  silently mangled); escaping makes the stripping unnecessary. Wire
+     *  field names are unchanged. */
+    fun toJson(): String = buildJsonObject {
+        put("type", "payment_receipt_reject")
+        put("reference", reference)
+        put("reason", reason)
+        if (note.isNotBlank()) put("note", note)
+    }.toString()
 }
 
 /**
@@ -527,17 +528,18 @@ data class PaymentReceiptPayload(
     val sentAt: Long,
     val imageBase64: String? = null
 ) {
-    fun toJson(): String {
-        val sb = StringBuilder()
-        sb.append("{\"type\":\"payment_receipt\",")
-        sb.append("\"reference\":\"").append(reference).append("\",")
-        sb.append("\"amountSats\":").append(amountSats).append(",")
-        sb.append("\"method\":\"").append(method).append("\",")
-        sb.append("\"sentAt\":").append(sentAt)
-        if (imageBase64 != null) sb.append(",\"imageBase64\":\"").append(imageBase64).append("\"")
-        sb.append("}")
-        return sb.toString()
-    }
+    /** I-3 (2026-12-17 audit): proper JSON escaping — the hand-built version
+     *  appended [reference]/[method]/[imageBase64] raw, so a quote or
+     *  backslash in the reference (user-typed) corrupted the payload. Wire
+     *  field names are unchanged. */
+    fun toJson(): String = buildJsonObject {
+        put("type", "payment_receipt")
+        put("reference", reference)
+        put("amountSats", amountSats)
+        put("method", method)
+        put("sentAt", sentAt)
+        imageBase64?.let { put("imageBase64", it) }
+    }.toString()
 }
 
 fun parsePaymentReceiptPayload(json: String): PaymentReceiptPayload? {

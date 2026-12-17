@@ -40,6 +40,9 @@ class ChatRouterRejectPayloadTest {
     fun `reject payload escapes quotes in note`() {
         val p = PaymentReceiptRejectPayload("R1", "LAINNYA", "jangan \"jual\" di sini")
         val parsed = parsePaymentReceiptRejectPayload(p.toJson())
-        assertEquals("jangan 'jual' di sini", parsed?.note)
+        // I-3 (2026-12-17 audit): proper JSON escaping — the note round-trips
+        // EXACTLY. The old hand-built JSON stripped quotes to single quotes
+        // (corrupting user text); buildJsonObject escapes instead.
+        assertEquals("jangan \"jual\" di sini", parsed?.note)
     }
 }
