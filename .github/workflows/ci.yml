@@ -175,7 +175,11 @@ jobs:
 
   migration-tests:
     name: Room migrations (emulator)
-    runs-on: ubuntu-latest
+    # 2026-12-17 (run 50037536446): ubuntu-latest = ubuntu-26.04 image exposes
+    # no hardware acceleration; the emulator falls back to -accel off (pure
+    # software emulation) and never boots within the action's wait. Pin the
+    # previous LTS image generation, whose standard runners have KVM.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:
