@@ -25,8 +25,21 @@ class UpdateCheckerTest {
 
     @Test
     fun ignoresUnknownFields() {
-        val json = """{"tag_name":"v1.0.0","html_url":"https://x/y","extra":{"nested":1}}"""
+        val json =
+            """{"tag_name":"v1.0.0","html_url":"https://github.com/neothesdony/NEO-P2P/releases/tag/v1.0.0","extra":{"nested":1}}"""
         assertEquals("v1.0.0", UpdateChecker.parseLatestRelease(json)?.tag)
+    }
+
+    @Test
+    fun nonGithubReleaseUrlIsRejected() {
+        // L-4 (2026-12-17 audit): a tampered API response (or a MITM on the
+        // deliberately-unpinned api.github.com) must never surface a URL
+        // outside https://github.com — it would redirect the user's tap.
+        assertNull(
+            UpdateChecker.parseLatestRelease(
+                """{"tag_name":"v1.0.0","html_url":"https://evil.example/x"}"""
+            )
+        )
     }
 
     @Test

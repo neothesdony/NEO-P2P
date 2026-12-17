@@ -403,10 +403,14 @@ fun SettingsScreen(
                                             modifier = Modifier.padding(end = 8.dp)
                                         )
                                         TextButton(onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(result.url))
-                                                )
+                                            // L-4 (2026-12-17 audit): never open
+                                            // anything but https://github.com.
+                                            if (com.neop2p.data.update.UpdatePolicy.releaseUrlAllowed(result.url)) {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse(result.url))
+                                                    )
+                                                }
                                             }
                                         }) {
                                             Text(stringResource(R.string.settings_update_open))
@@ -1219,17 +1223,30 @@ fun SettingsScreen(
                                         }
                                         Button(
                                             onClick = {
-                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                                    as ClipboardManager
-                                                // C6: shared sensitive-clipboard helper.
-                                                clipboard.copySensitive(
-                                                    "NEO-P2P recovery phrase",
-                                                    seedWords.joinToString(" ")
-                                                )
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        context.getString(R.string.onb_seed_copied)
+                                                // L-3 (2026-12-17 audit): no
+                                                // clipboard copy below API 29 —
+                                                // any app can read the clipboard
+                                                // there. Show the manual-write
+                                                // notice instead.
+                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                                        as ClipboardManager
+                                                    // C6: shared sensitive-clipboard helper.
+                                                    clipboard.copySensitive(
+                                                        "NEO-P2P recovery phrase",
+                                                        seedWords.joinToString(" ")
                                                     )
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            context.getString(R.string.onb_seed_copied)
+                                                        )
+                                                    }
+                                                } else {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            context.getString(R.string.seed_clipboard_unavailable_old_android)
+                                                        )
+                                                    }
                                                 }
                                             },
                                             modifier = Modifier.weight(1f)

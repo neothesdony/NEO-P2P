@@ -59,4 +59,16 @@ class UpdatePolicyTest {
         assertFalse(UpdatePolicy.shouldNotify("v0.1.2", "0.1.1", "v0.1.2"))
         assertFalse(UpdatePolicy.shouldNotify("v0.1.1", "0.1.1", null))
     }
+
+    @Test
+    fun releaseUrlsMustBeHttpsOnGithubcom() {
+        // L-4 (2026-12-17 audit): the release URL is opened in the browser.
+        assertTrue(UpdatePolicy.releaseUrlAllowed("https://github.com/neothesdony/NEO-P2P/releases/tag/RELEASE-v0.4.0"))
+        assertFalse(UpdatePolicy.releaseUrlAllowed("http://github.com/x"))
+        assertFalse(UpdatePolicy.releaseUrlAllowed("https://evil.com/github.com"))
+        assertFalse(UpdatePolicy.releaseUrlAllowed("https://github.com.evil.com/x"))
+        assertFalse(UpdatePolicy.releaseUrlAllowed("javascript:alert(1)"))
+        assertFalse(UpdatePolicy.releaseUrlAllowed(""))
+        assertFalse(UpdatePolicy.releaseUrlAllowed("not a url"))
+    }
 }

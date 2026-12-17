@@ -246,6 +246,10 @@ class NotificationDispatcher @Inject constructor(
      */
     fun notifyUpdateAvailable(tag: String, url: String) {
         if (!canNotify()) return
+        // L-4 (2026-12-17 audit): no notification for a URL that would send
+        // the tap outside https://github.com (no bad notification beats a
+        // phishing redirect).
+        if (!com.neop2p.data.update.UpdatePolicy.releaseUrlAllowed(url)) return
         val n = NotificationCompat.Builder(context, CHANNEL_UPDATES)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(context.getString(R.string.notif_update_title))

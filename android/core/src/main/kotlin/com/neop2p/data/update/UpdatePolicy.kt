@@ -30,6 +30,15 @@ object UpdatePolicy {
     fun shouldNotify(latestTag: String, current: String, lastNotifiedTag: String?): Boolean =
         isNewer(latestTag, current) && latestTag.trim() != lastNotifiedTag?.trim()
 
+    /** L-4 (2026-12-17 audit): the release URL is opened in the browser; a
+     *  tampered API response (or a MITM on the deliberately-unpinned
+     *  api.github.com) must never redirect the user elsewhere. Allow only
+     *  https on github.com — everything else fails closed. */
+    fun releaseUrlAllowed(url: String): Boolean = runCatching {
+        val u = java.net.URI(url)
+        u.scheme == "https" && u.host == "github.com"
+    }.getOrDefault(false)
+
     private fun parse(raw: String): List<Int>? {
         val stripped = raw.trim()
             .removePrefix("RELEASE-")

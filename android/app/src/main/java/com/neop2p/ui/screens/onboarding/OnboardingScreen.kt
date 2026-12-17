@@ -78,21 +78,31 @@ fun OnboardingScreen(
             when (ev) {
                 is OnboardingViewModel.OnboardingEvent.ShowMessage -> snackbarHostState.showSnackbar(ev.message)
                 is OnboardingViewModel.OnboardingEvent.CopySeed -> {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    // C6: flag the phrase as sensitive so the OS hides it from
-                    // clipboard previews / history.
-                    clipboard.copySensitive("NEO-P2P seed phrase", ev.seed)
-                    // Auto-clear after 60s so the phrase does not linger on the
-                    // system clipboard (other apps can read it). Only clear if
-                    // it is still OUR phrase — never clobber something the
-                    // user copied later.
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        val current = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-                        if (current == ev.seed) {
-                            clipboard.copySensitive("", "")
-                        }
-                    }, 60_000L)
-                    snackbarHostState.showSnackbar(context.getString(R.string.onb_seed_copied))
+                    // L-3 (2026-12-17 audit): clipboard read restrictions exist
+                    // only from API 29; on Android 8/9 any app can read the
+                    // seed. Refuse to copy — the phrase is shown on screen
+                    // (FLAG_SECURE) for manual transcription instead.
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        // C6: flag the phrase as sensitive so the OS hides it from
+                        // clipboard previews / history.
+                        clipboard.copySensitive("NEO-P2P seed phrase", ev.seed)
+                        // Auto-clear after 60s so the phrase does not linger on the
+                        // system clipboard (other apps can read it). Only clear if
+                        // it is still OUR phrase — never clobber something the
+                        // user copied later.
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            val current = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                            if (current == ev.seed) {
+                                clipboard.copySensitive("", "")
+                            }
+                        }, 60_000L)
+                        snackbarHostState.showSnackbar(context.getString(R.string.onb_seed_copied))
+                    } else {
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.seed_clipboard_unavailable_old_android)
+                        )
+                    }
                 }
             }
             viewModel.consumeEvent()

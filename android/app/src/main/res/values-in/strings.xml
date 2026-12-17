@@ -419,6 +419,7 @@
     <string name="onb_restore_success">Identitas berhasil dipulihkan!</string>
     <string name="onb_restore_link">Sudah punya frasa pemulihan? Pulihkan</string>
     <string name="onb_seed_copied">Frasa pemulihan disalin ke papan klip</string>
+    <string name="seed_clipboard_unavailable_old_android">Salin ke clipboard dinonaktifkan di versi Android ini demi keamanan — tuliskan frasa pemulihan dan simpan secara offline.</string>
     <string name="onb_hide_seed">Sembunyikan</string>
     <string name="onb_generate_error">Gagal membuat identitas. Silakan coba lagi.</string>
 

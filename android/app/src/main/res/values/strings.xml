@@ -822,6 +822,7 @@
     <string name="onb_restore_success">Identity restored successfully!</string>
     <string name="onb_restore_link">Already have a seed phrase? Restore</string>
     <string name="onb_seed_copied">Seed phrase copied to clipboard</string>
+    <string name="seed_clipboard_unavailable_old_android">Clipboard copy is disabled on this Android version for your safety — write down the recovery phrase and store it offline.</string>
     <string name="onb_hide_seed">Hide</string>
     <string name="onb_generate_error">Failed to create identity. Please try again.</string>
     <string name="tab_market">Market</string>

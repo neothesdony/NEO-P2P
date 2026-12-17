@@ -52,6 +52,9 @@ class UpdateChecker @Inject constructor(
             val tag = release.tagName?.trim().orEmpty()
             val url = release.htmlUrl?.trim().orEmpty()
             if (tag.isEmpty() || url.isEmpty()) return null
+            // L-4 (2026-12-17 audit): fail closed — a release URL outside
+            // https://github.com never becomes a notification at all.
+            if (!UpdatePolicy.releaseUrlAllowed(url)) return null
             return LatestRelease(tag, url)
         }
     }
