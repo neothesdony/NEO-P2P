@@ -361,7 +361,19 @@ class P2POrchestrator @Inject constructor(
                         }
                         signal.handleRatchetInit(msg.from, msg.headerBytes)
                     }
-                    is AppMessage.Chat -> chatRouter.receiveChat(msg)
+                    is AppMessage.Chat -> {
+                        // I-5 (2026-12-17 audit, review B-1): AppMessage.Chat.from
+                        // is stamped from the transport's dest->peerId mapping
+                        // (self-asserted announce displayName) and cannot be
+                        // cross-checked against the envelope. The real gate is
+                        // the verified identity binding — same pattern as
+                        // RatchetInit and legacy Offer above/below.
+                        if (!rnsTransport.isVerifiedSender(msg.from, env.senderDestHash)) {
+                            Log.w(TAG, "Dropping chat from unverified sender ${msg.from}")
+                            return@collect
+                        }
+                        chatRouter.receiveChat(msg)
+                    }
                     is AppMessage.Offer -> {
                         // 2026-09-24: the legacy envelope path must not bypass
                         // the verified-sender + field validation the RNS path
@@ -382,6 +394,11 @@ class P2POrchestrator @Inject constructor(
         // RNS path is the single source of truth.
         scope.launch {
             rnsTransport.incomingMessages.collect { env ->
+                // I-12 (2026-12-17 audit): only real signaling titles consume
+                // tokens in this collector — AppMessage envelopes (chat,
+                // pre-key, ratchet) are handled by the envelope collector and
+                // must not spend a second token here.
+                if (!SignalingTypes.isSignaling(env.type)) return@collect
                 // F4: key the limiter by the unclaimable sender destination, not
                 // the self-asserted peerId.
                 val limiterKey = env.senderDestHash.ifBlank { env.fromPeerId }

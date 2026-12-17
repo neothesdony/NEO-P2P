@@ -516,8 +516,10 @@ class OfferRouter @Inject constructor(
                 fiatAmount = offerJson["fiat_amount"]?.jsonPrimitive?.long ?: 0L,
                 cryptoAmountSats = offerJson["crypto_amount_sats"]?.jsonPrimitive?.long ?: 0L,
                 pricePerUnit = offerJson["price_per_unit"]?.jsonPrimitive?.double ?: 0.0,
-                feePercent = offerJson["fee_percent"]?.jsonPrimitive?.double
-                    ?: NeoP2PConfig.FEE_PERCENT,
+                // I-10 (2026-12-17 audit): fee_percent is NEVER taken from the
+                // wire — feeSats (integer, recomputed locally) is the source of
+                // truth (G.M.01); the Double is display-only and always takes
+                // the model default.
                 fiatMethods = if (offerJson["fiat_methods"] != null) {
                     Json.decodeFromJsonElement<List<String>>(offerJson["fiat_methods"]!!)
                 } else {

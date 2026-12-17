@@ -27,6 +27,9 @@ data class TradeOffer(
     val fiatAmount: Long,
     val cryptoAmountSats: Long,
     val pricePerUnit: Double,
+    /** DISPLAY ONLY — never use in money math (G.M.01). [feeSats] is the
+     *  source of truth and is always recomputed locally; remote payloads
+     *  cannot set this (I-10, 2026-12-17 audit). */
     val feePercent: Double = NeoP2PConfig.FEE_PERCENT,
     // Dust floor enforced: max(0.5%, MIN_FEE_SATS) so the payout's fee
     // output is always relayable (a sub-dust fee is dropped by the payout

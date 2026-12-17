@@ -69,3 +69,26 @@ object FileIngestGate {
     fun mayEmitFile(verifiedSender: Boolean, withinSizeCap: Boolean): Boolean =
         verifiedSender && withinSizeCap
 }
+
+object SignalingTypes {
+    /** I-12 (2026-12-17 audit): the LXMF titles routed by the raw-JSON
+     *  signaling collector. Only these consume rate-limiter tokens THERE —
+     *  AppMessage envelopes are handled by the envelope collector, which never
+     *  reaches this set, so a single message no longer spends two tokens. */
+    val TYPES: Set<String> = setOf(
+        "offer_status", "offer_delete", "attestation", "escrow_status",
+        "dispute", "evidence", "resolution", "offer_request", "offer"
+    )
+
+    fun isSignaling(type: String): Boolean = type in TYPES
+
+    /** H-3 (Phase C): public-feed types served in plaintext BY DESIGN — their
+     *  content is already public via the digest feed (G1). Never sealed. */
+    val PUBLIC_FEED: Set<String> = setOf("offer_request", "offer")
+
+    /** H-3: the types that MUST be NP2S-sealed once the tier is active
+     *  (C4 sender / C5 receiver consume this set — not [TYPES]). */
+    val SEALED: Set<String> = TYPES - PUBLIC_FEED
+
+    fun isSealed(type: String): Boolean = type in SEALED
+}

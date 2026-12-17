@@ -63,4 +63,27 @@ class IngestGatesTest {
         assertFalse(FileIngestGate.mayEmitFile(verifiedSender = true, withinSizeCap = false))
         assertFalse(FileIngestGate.mayEmitFile(verifiedSender = false, withinSizeCap = false))
     }
+
+    @Test
+    fun `I-12 signaling type set matches the raw-JSON collector routes`() {
+        for (t in listOf(
+            "offer_status", "offer_delete", "attestation", "escrow_status",
+            "dispute", "evidence", "resolution", "offer_request", "offer"
+        )) {
+            assertTrue("$t must be signaling", SignalingTypes.isSignaling(t))
+        }
+        assertFalse(SignalingTypes.isSignaling("chat"))
+        assertFalse(SignalingTypes.isSignaling("pre_key_bundle"))
+        assertFalse(SignalingTypes.isSignaling("ratchet_init"))
+        assertFalse(SignalingTypes.isSignaling(""))
+    }
+
+    @Test
+    fun `H-3 sealed set excludes the public-feed types`() {
+        assertTrue(SignalingTypes.isSealed("escrow_status"))
+        assertTrue(SignalingTypes.isSealed("evidence"))
+        assertFalse("offer_request is public feed", SignalingTypes.isSealed("offer_request"))
+        assertFalse("offer is public feed", SignalingTypes.isSealed("offer"))
+        assertEquals(SignalingTypes.TYPES.size - 2, SignalingTypes.SEALED.size)
+    }
 }
