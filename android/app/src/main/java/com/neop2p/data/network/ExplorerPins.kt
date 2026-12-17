@@ -49,11 +49,15 @@ object ExplorerPins {
         "mempool.bitmixlist.org" to "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=",
         // Market-price hosts (F5, 2026-09-23): fed into offer pricing, so a
         // MITM could bias a seller's IDR quote. Same shared OkHttp client as
-        // the explorers, so they belong in the same pinner. Leaf + Google
-        // Trust Services WE1 intermediate + GTS Root R4 backup (rotation-safe).
-        "api.coingecko.com" to "sha256/iAyDoBlNkN0ypLQUj2D87aaMTnWdYPwX4GAn3CakxiU=",
-        "api.coingecko.com" to "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=",
-        "api.coingecko.com" to "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=",
+        // the explorers, so they belong in the same pinner.
+        // CoinGecko rotated its chain to Let's Encrypt on 2026-12-17 (leaf <-
+        // "Let's Encrypt YE1" <- ISRG Root X2); the pins below are the live
+        // chain captured the same day (leaf + its own intermediate + the
+        // ISRG Root X2 backup). The retired Google Trust Services pins
+        // rejected the new chain and left Create Offer with a blank price.
+        "api.coingecko.com" to "sha256/9LoQexnlZe6F9Ralml2dQzThSrPXICUTGzSRa3zzSTY=",
+        "api.coingecko.com" to "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=",
+        "api.coingecko.com" to "sha256/diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=",
         "api.coinpaprika.com" to "sha256/HAxbF1qST6Xw0H9f/8BVp3NxUmkMX5eqhx4B07kzr/c=",
         "api.coinpaprika.com" to "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=",
         "api.coinpaprika.com" to "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=",

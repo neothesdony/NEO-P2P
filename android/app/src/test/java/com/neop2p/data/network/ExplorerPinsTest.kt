@@ -24,6 +24,19 @@ class ExplorerPinsTest {
     }
 
     @Test
+    fun `coingecko pins track the 2026-12-17 Let's Encrypt chain rotation`() {
+        // CoinGecko moved from the Google Trust Services chain to Let's Encrypt
+        // (leaf <- "Let's Encrypt YE1" <- ISRG Root X2) on 2026-12-17; the old
+        // GTS pins rejected the live chain and killed the only IDR-native
+        // price source (Create Offer fell back to a blank price field).
+        // Captured with the openssl procedure in SECURITY_POSTURE.md.
+        val pins = specs.filter { it.first == "api.coingecko.com" }.map { it.second }
+        assertTrue("missing leaf pin", "sha256/9LoQexnlZe6F9Ralml2dQzThSrPXICUTGzSRa3zzSTY=" in pins)
+        assertTrue("missing LE YE1 intermediate pin", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=" in pins)
+        assertTrue("missing ISRG Root X2 backup pin", "sha256/diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=" in pins)
+    }
+
+    @Test
     fun `each host carries a backup pin`() {
         val byHost = specs.groupBy({ it.first }, { it.second })
         for ((host, pins) in byHost) {

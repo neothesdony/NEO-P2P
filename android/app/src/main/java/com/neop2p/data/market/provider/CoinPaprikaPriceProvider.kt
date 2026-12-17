@@ -10,8 +10,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * CoinPaprika ticker provider. Returns both IDR and USD, so it doubles as the
- * FX source for USD-only providers (`idr / usd` = rupiah per USD).
+ * CoinPaprika ticker provider. Parses IDR when the API supplies it; as of
+ * 2026-12-17 `/v1/tickers/btc-bitcoin` returns USD-only quotes, so this
+ * provider yields no IDR observation and `MarketPriceService` treats the
+ * price as unavailable (there is no FX conversion step — USD-only
+ * observations cannot yield IDR by design). CoinGecko is the IDR-native
+ * source; keep its pins current or both providers fall to null.
  */
 class CoinPaprikaPriceProvider(
     private val httpClient: HttpClient,
