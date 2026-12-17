@@ -287,6 +287,24 @@ class RnsSession(
 
     private val pendingResends = java.util.concurrent.ConcurrentHashMap<String, PendingResend>()
 
+    /**
+     * C6 (2026-12-17 soak): SHA-256(sealed on-wire bytes) -> the plaintext
+     * JSON they carry. NP2S is sealed to the RECIPIENT's IK, so the sender
+     * CANNOT reopen its own envelope — the failed-delivery callback (which
+     * only ever sees the sealed bytes) recovers the plaintext origin from
+     * this map instead. Bounded LRU: every envelope put on the wire records
+     * its origin ([sealSignaling] + the resend path), entries older than
+     * [MAX_SEALED_ORIGINS] are evicted.
+     */
+    private val sealedOrigins: MutableMap<String, ByteArray> =
+        java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, ByteArray>(64, 0.75f, true) {
+                override fun removeEldestEntry(
+                    eldest: MutableMap.MutableEntry<String, ByteArray>
+                ): Boolean = size > MAX_SEALED_ORIGINS
+            }
+        )
+
     /** Per-payload count of propagation fallbacks already attempted. */
     private val propagationFallbacks = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
@@ -391,7 +409,11 @@ class RnsSession(
                 runBlocking { lxmf.handleOutbound(msg) }
             } else {
                 if (propagationFallbacks.size > MAX_PROPAGATION_FALLBACK_ENTRIES) propagationFallbacks.clear()
-                queueResend(peerId, msg.title, data)
+                // C6 (2026-12-17 soak): `data` is the SEALED on-wire bytes —
+                // queueFailedSignaling recovers the PLAINTEXT origin recorded
+                // at seal time before queueing (B-3 invariant: the queue holds
+                // PLAINTEXT only; the resend seals exactly once).
+                queueFailedSignaling(peerId, msg.title, data)
             }
         }
         lxmf.start()
@@ -1223,8 +1245,24 @@ class RnsSession(
                 )
             }
         val sealed = SignalingCrypto.seal(myPeerId, toPeerId, hexToBytes(ikPubHex), type, jsonBytes)
+        rememberSealedOrigin(sealed, jsonBytes) // C6: failed-delivery re-queue needs the origin
         lastSealedSignaling[type] = sealed
         return sealed
+    }
+
+    /** C6: the origin-map key for a sealed envelope (SHA-256, not the weak
+     *  contentHashCode — a collision would misroute one resend's plaintext). */
+    private fun sealedOriginKey(bytes: ByteArray): String =
+        try {
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+        } catch (_: java.security.NoSuchAlgorithmException) {
+            // SHA-256 is guaranteed by the JVM spec; the fallback keeps the
+            // map usable on an impossible path.
+            bytes.contentHashCode().toString()
+        }
+
+    private fun rememberSealedOrigin(sealed: ByteArray, plaintext: ByteArray) {
+        sealedOrigins[sealedOriginKey(sealed)] = plaintext
     }
 
     private fun sendSignaling(toPeerId: String, type: String, json: String): Result<Unit> = runCatching {
@@ -1342,6 +1380,39 @@ class RnsSession(
     private fun queueResend(peerId: String, type: String, data: ByteArray) {
         if (!resendQueueAllowed(type, data.size, RESENDABLE_TYPES, MAX_RESEND_PAYLOAD_BYTES)) return
         pendingResends[resendQueueKey(peerId, type, data)] = PendingResend(peerId, type, data)
+    }
+
+    /**
+     * C6 (2026-12-17 soak): the B-3 queue invariant is PLAINTEXT — but the
+     * LXMF failed-delivery callback receives the SEALED on-wire bytes
+     * (`msg.fields[FIELD_CUSTOM_DATA]`). Queueing them as-is made
+     * [resendFailedSignaling] seal a SECOND time (NP2S(NP2S(json))): the
+     * recipient's gate opened the outer envelope and emitted the inner one
+     * as if it were the payload (the soak's undecryptable escrow_status).
+     * NP2S is sealed to the RECIPIENT's IK — the sender cannot reopen its
+     * own envelope — so the plaintext origin is recovered from the map
+     * [sealSignaling] recorded at seal time, and THAT is queued (the resend
+     * seals exactly once). No recorded origin (evicted, corrupt, or foreign
+     * bytes) -> DROP, fail closed: queueing sealed bytes would double-seal
+     * on resend. Non-sealed types and the legacy seam (no signalIkPriv) pass
+     * through unchanged. Test seam: RnsSignalingCryptoTest drives it with
+     * the sealed on-wire bytes.
+     */
+    internal fun queueFailedSignaling(peerId: String, type: String, data: ByteArray) {
+        val plaintext = if (SignalingTypes.isSealed(type) && signalIkPriv != null) {
+            val origin = sealedOrigins[sealedOriginKey(data)]
+            if (origin == null) {
+                log(
+                    "[RnsSession] Dropping failed $type to $peerId — no recorded origin for the sealed payload; " +
+                        "refusing to re-queue sealed bytes (would double-seal on resend)"
+                )
+                return
+            }
+            origin
+        } else {
+            data
+        }
+        queueResend(peerId, type, plaintext)
     }
 
     /**
@@ -1613,7 +1684,10 @@ class RnsSession(
                 val ikPubHex = sigkeyIkPubByPeerId[peerId] ?: continue
                 runCatching {
                     SignalingCrypto.seal(myPeerId, peerId, hexToBytes(ikPubHex), pending.type, pending.data)
-                        .also { lastSealedSignaling[pending.type] = it } // C4 test seam
+                        .also {
+                            lastSealedSignaling[pending.type] = it // C4 test seam
+                            rememberSealedOrigin(it, pending.data) // C6: a re-failed resend re-queues as plaintext
+                        }
                 }.getOrNull() ?: continue
             } else pending.data
             if (pending.attempts >= MAX_RESEND_ATTEMPTS) {
@@ -1807,6 +1881,9 @@ class RnsSession(
 
         /** Cap for re-queued signaling payloads (evidence images ride files). */
         private const val MAX_RESEND_PAYLOAD_BYTES = 16 * 1024
+
+        /** C6: cap for the sealed-origin LRU (~300B per entry: envelope + json). */
+        private const val MAX_SEALED_ORIGINS = 256
 
         /** Max re-send attempts per failed signaling message. */
         private const val MAX_RESEND_ATTEMPTS = 3

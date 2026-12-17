@@ -315,6 +315,74 @@ class RnsSignalingCryptoTest {
         )
     }
 
+    // ────────────────────── C6 (failed-delivery re-queue) ──────────────────────
+
+    @Test
+    fun `C6 failed-delivery sealed send re-queues PLAINTEXT and resends sealed exactly once`() = runBlocking {
+        // The C6 soak defect: the LXMF failed-delivery callback queues the
+        // SEALED on-wire bytes; resendFailedSignaling then sealed a SECOND
+        // time (NP2S(NP2S(json))), and the recipient's gate "opened" the
+        // outer envelope into the inner one, emitting it as garbage. The
+        // queue invariant (B-3) is PLAINTEXT — queueFailedSignaling must
+        // unseal with our own IK (we are the sender of our own failed
+        // message) before queueing.
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            assertTrue(session.sendEscrowStatus(peerId, "escrow_6", "FUNDED", emptyMap()).isSuccess)
+            val sealed = session.lastSealedSignaling["escrow_status"]
+            assertNotNull("the send must have been sealed", sealed)
+
+            // Simulate the failed-delivery callback with the on-wire bytes.
+            session.queueFailedSignaling(peerId, "escrow_status", sealed!!)
+            val queued = session.pendingResendDataFor(peerId, "escrow_status")
+            assertNotNull("the failed send must be queued", queued)
+            assertFalse("queued payload must be plaintext, never sealed", SignalingCrypto.isEnvelope(queued!!))
+            assertTrue("queued payload must be the original JSON", String(queued).contains("escrow_6"))
+
+            // A fresh delivery announce triggers resendFailedSignaling: the
+            // resend seals EXACTLY once — a double-seal would open to
+            // another NP2S envelope instead of the original JSON.
+            val peerIdentity = peerRnsIdentity(21)
+            session.handlePeerAnnounce(peerDestHash(peerIdentity), peerIdentity, packDeliveryAnnounce(peerId))
+            val resent = session.lastSealedSignaling["escrow_status"]
+            assertNotNull("the resend must be sealed", resent)
+            val opened = SignalingCrypto.open(resent!!, peerIkPriv, ourPeerId, peerId, "escrow_status")
+            assertNotNull("the resent envelope must open", opened)
+            assertFalse("resent payload must NOT be double-sealed", SignalingCrypto.isEnvelope(opened!!))
+            assertTrue("resent payload must be the original JSON", String(opened).contains("escrow_6"))
+            assertEquals(
+                "the queued entry must be cleared after a successful resend",
+                0, session.pendingResendCountFor(peerId)
+            )
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C6 failed-delivery sealed payload that does not open is dropped, never queued`() = runBlocking {
+        // Fail closed: a corrupted envelope (AEAD tag mismatch) must NEVER
+        // be queued — queueing sealed bytes would double-seal on resend.
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            val sealed = SignalingCrypto.seal(
+                ourPeerId, peerId, x25519Public(peerIkPriv), "escrow_status",
+                """{"escrow_id":"escrow_7"}""".encodeToByteArray()
+            )
+            val corrupted = sealed.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
+            session.queueFailedSignaling(peerId, "escrow_status", corrupted)
+            assertNull(
+                "a sealed payload that does not open must NEVER be queued",
+                session.pendingResendDataFor(peerId, "escrow_status")
+            )
+            assertEquals(0, session.pendingResendCountFor(peerId))
+        } finally {
+            session.stop()
+        }
+    }
+
     @Test
     fun `C5 sealed inbound signaling is decrypted before Inbound emission`() = runBlocking {
         val session = newSession(ourIkPriv)
