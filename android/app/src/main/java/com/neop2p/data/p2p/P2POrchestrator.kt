@@ -294,6 +294,7 @@ class P2POrchestrator @Inject constructor(
             collectDeliveryUpdates()
             collectEscrowTransitions()
             collectChatKeyChanges()
+            collectSignalingMustUpgrade()
             sweepStaleEscrows()
             monitorTransportHealth()
             rehydrateOfferReannounce()
@@ -319,6 +320,20 @@ class P2POrchestrator @Inject constructor(
         }
         scope.launch {
             signal.peerMustUpgrade.collect { peerId ->
+                peerBindingStore.recordWarning(peerId, PeerBindingStore.WARNING_PEER_MUST_UPGRADE)
+            }
+        }
+    }
+
+    /**
+     * C5 (H-3, 2026-12-17 audit): surface a peer whose SEALED signaling
+     * could not be decrypted (plaintext or tampered, or legacy evidence with
+     * an attachment) as a must-upgrade warning — same banner path as the
+     * chat ratchet's peerMustUpgrade.
+     */
+    private fun collectSignalingMustUpgrade() {
+        scope.launch {
+            rnsTransport.signalingMustUpgrade.collect { peerId ->
                 peerBindingStore.recordWarning(peerId, PeerBindingStore.WARNING_PEER_MUST_UPGRADE)
             }
         }

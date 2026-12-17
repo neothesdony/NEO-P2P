@@ -62,6 +62,11 @@ class RnsTransport @Inject constructor(
     /** Emits a peerId every time a peer announces over RNS (fresh path + identity). */
     val peerSeen = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 64)
 
+    /** C5 (H-3): peerId whose SEALED signaling could not be decrypted/opened
+     *  (plaintext or tampered) — the orchestrator records it as a
+     *  must-upgrade warning. */
+    val signalingMustUpgrade = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 64)
+
     /** Emits an offer-feed announce (digest JSON) from a peer (Phase 3). */
     val offerAnnounces = MutableSharedFlow<RnsSession.OfferAnnounce>(replay = 0, extraBufferCapacity = 64)
 
@@ -124,6 +129,11 @@ class RnsTransport @Inject constructor(
         forwardJobs += scope.launch {
             rns.peerSeen.collect { peerId ->
                 peerSeen.emit(peerId)
+            }
+        }
+        forwardJobs += scope.launch {
+            rns.signalingMustUpgrade.collect { peerId ->
+                signalingMustUpgrade.emit(peerId)
             }
         }
         forwardJobs += scope.launch {

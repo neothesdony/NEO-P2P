@@ -1,9 +1,18 @@
 package com.neop2p.data.p2p
 
 import com.neop2p.NeoP2PConfig
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+import network.reticulum.common.DestinationDirection
+import network.reticulum.common.DestinationType
 import network.reticulum.destination.Destination
 import network.reticulum.identity.Identity
+import network.reticulum.lxmf.LXMFConstants
+import network.reticulum.lxmf.LXMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -260,6 +269,161 @@ class RnsSignalingCryptoTest {
             val res = session.sendEscrowStatus(peerId, "escrow_5", "FUNDED", emptyMap())
             assertTrue("plaintext send must succeed on the legacy seam: ${res.exceptionOrNull()}", res.isSuccess)
             assertNull("nothing may be sealed on the legacy seam", session.lastSealedSignaling["escrow_status"])
+        } finally {
+            session.stop()
+        }
+    }
+
+    // ────────────────────────── C5 (inbound) ──────────────────────────
+
+    /** Hand-built inbound LXMessage from the registered peer (handleInbound is
+     *  the internal test seam — same pattern as RnsSessionTest). */
+    private fun peerLxMessage(
+        session: RnsSession,
+        peerIdentity: Identity,
+        title: String,
+        data: ByteArray,
+        attachment: Pair<String, ByteArray>? = null,
+    ): LXMessage {
+        val sourceDest = Destination.create(
+            identity = peerIdentity,
+            direction = DestinationDirection.IN,
+            type = DestinationType.SINGLE,
+            appName = "lxmf",
+            "delivery",
+        )
+        val ourDest = session.deliveryDestination()!!
+        val destDest = Destination.create(
+            identity = ourDest.identity,
+            direction = DestinationDirection.OUT,
+            type = DestinationType.SINGLE,
+            appName = "lxmf",
+            "delivery",
+        )
+        val fields = mutableMapOf<Int, Any>(LXMFConstants.FIELD_CUSTOM_DATA to data)
+        if (attachment != null) {
+            fields[LXMFConstants.FIELD_FILE_ATTACHMENTS] =
+                listOf(listOf(attachment.first.toByteArray(Charsets.UTF_8), attachment.second))
+        }
+        return LXMessage.create(
+            destination = destDest,
+            source = sourceDest,
+            content = "",
+            title = title,
+            fields = fields,
+            desiredMethod = network.reticulum.lxmf.DeliveryMethod.DIRECT,
+        )
+    }
+
+    @Test
+    fun `C5 sealed inbound signaling is decrypted before Inbound emission`() = runBlocking {
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            val peerIdentity = peerRnsIdentity(21)
+            // The PEER seals for us with OUR public IK.
+            val sealed = SignalingCrypto.seal(
+                peerId, ourPeerId, x25519Public(ourIkPriv), "escrow_status",
+                """{"escrow_id":"escrow_9"}""".encodeToByteArray()
+            )
+            val deferred = async { withTimeout(10_000) { session.incoming.first { it.type == "escrow_status" } } }
+            yield()
+            session.handleInbound(peerLxMessage(session, peerIdentity, "escrow_status", sealed))
+            val inbound = deferred.await()
+            assertEquals(peerId, inbound.fromPeerId)
+            assertTrue(
+                "Inbound must carry the DECRYPTED json, got: ${String(inbound.data)}",
+                String(inbound.data).contains("escrow_9")
+            )
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C5 plaintext sealed-type inbound is dropped and flagged must-upgrade`() = runBlocking {
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            val peerIdentity = peerRnsIdentity(21)
+            val upgrade = async { withTimeoutOrNull(3_000) { session.signalingMustUpgrade.first() } }
+            val inboundSeen = async { withTimeoutOrNull(1_500) { session.incoming.first { it.type == "escrow_status" } } }
+            yield()
+            session.handleInbound(
+                peerLxMessage(session, peerIdentity, "escrow_status", """{"escrow_id":"X"}""".encodeToByteArray())
+            )
+            assertEquals("the plaintext sender must be flagged", peerId, upgrade.await())
+            assertNull("plaintext must NEVER surface as Inbound", inboundSeen.await())
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C5 public-feed types pass through untouched`() = runBlocking {
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            val peerIdentity = peerRnsIdentity(21)
+            val json = """{"offer_id":"offer_4"}"""
+            val deferred = async { withTimeout(10_000) { session.incoming.first { it.type == "offer" } } }
+            yield()
+            session.handleInbound(peerLxMessage(session, peerIdentity, "offer", json.encodeToByteArray()))
+            val inbound = deferred.await()
+            assertEquals(json, String(inbound.data))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C5 sealed evidence meta is emitted decrypted - S75 arbitrator delivery invariant`() = runBlocking {
+        // The post-C4 wire form: evidence = sealed meta (base64 image inside),
+        // NO attachment. handleInbound decrypts it and emits
+        // Inbound("evidence", meta) exactly like the pre-hard-fork path did,
+        // so the orchestrator's applyEvidenceEvent persists it unchanged.
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            val peerIdentity = peerRnsIdentity(21)
+            val image = ByteArray(64) { (it % 251).toByte() }
+            val meta = """{"escrow_id":"escrow_1","submitter":"$peerId","description":"receipt","mime_type":"image/jpeg","image_base64":"${java.util.Base64.getEncoder().encodeToString(image)}"}"""
+            val sealed = SignalingCrypto.seal(
+                peerId, ourPeerId, x25519Public(ourIkPriv), "evidence", meta.encodeToByteArray()
+            )
+            val deferred = async { withTimeout(10_000) { session.incoming.first { it.type == "evidence" } } }
+            yield()
+            session.handleInbound(peerLxMessage(session, peerIdentity, "evidence", sealed))
+            val inbound = deferred.await()
+            assertEquals(peerId, inbound.fromPeerId)
+            val metaStr = String(inbound.data)
+            assertTrue("meta must carry escrow_id, got: $metaStr", metaStr.contains("\"escrow_id\":\"escrow_1\""))
+            val b64 = Regex("\"image_base64\":\"([^\"]+)\"").find(metaStr)?.groupValues?.get(1)
+            assertNotNull("meta must carry image_base64, got: $metaStr", b64)
+            assertTrue("image_base64 must round-trip", java.util.Base64.getDecoder().decode(b64).contentEquals(image))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C5 legacy evidence with attachment is never parsed and flags must-upgrade`() = runBlocking {
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            val peerIdentity = peerRnsIdentity(21)
+            val meta = """{"escrow_id":"e1","submitter":"$peerId","description":"d","mime_type":"image/jpeg","image_base64":"aGk="}"""
+            val upgrade = async { withTimeoutOrNull(3_000) { session.signalingMustUpgrade.first() } }
+            val evidenceSeen = async { withTimeoutOrNull(1_500) { session.incoming.first { it.type == "evidence" } } }
+            yield()
+            session.handleInbound(
+                peerLxMessage(
+                    session, peerIdentity, "evidence", meta.encodeToByteArray(),
+                    attachment = "evidence.jpg" to ByteArray(32) { 1 }
+                )
+            )
+            assertEquals("the legacy-evidence sender must be flagged", peerId, upgrade.await())
+            assertNull("the plaintext evidence meta must NEVER be parsed", evidenceSeen.await())
         } finally {
             session.stop()
         }

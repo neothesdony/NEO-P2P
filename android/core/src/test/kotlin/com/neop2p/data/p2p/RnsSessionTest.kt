@@ -293,13 +293,14 @@ class RnsSessionTest {
     }
 
     @Test
-    fun `inbound evidence message surfaces with its meta json - evidence delivery invariant`() = runBlocking {
-        // S75/arbitration evidence delivery: sendEvidence ships the image as a
-        // file attachment AND the meta (escrow_id/submitter/description) as
-        // FIELD_CUSTOM_DATA. handleInbound must surface the meta as an
-        // Inbound("evidence", meta) so the orchestrator's applyEvidenceEvent
-        // can persist it to the arbitrator's dispute feed — a file-only
-        // emission drops the meta and the evidence never reaches the feed.
+    fun `legacy evidence with attachment is dropped and flagged - C5 hard fork`() = runBlocking {
+        // C5 (H-3, 2026-12-17 audit): the LEGACY evidence shape (plaintext
+        // meta + file attachment) from a peer that has not upgraded is NEVER
+        // parsed — it is dropped and flagged must-upgrade. The S75 arbitrator
+        // delivery invariant now rides the NP2S path: post-C4 evidence is a
+        // sealed meta with NO attachment (emission covered by
+        // RnsSignalingCryptoTest's `C5 sealed evidence meta is emitted
+        // decrypted`; C4's sendEvidence seals the base64 image into it).
         val peer = peerIdentity()
         val peerId = "12D3KooWPeerEVID"
         registerPeer(peer, peerId)
@@ -333,25 +334,13 @@ class RnsSessionTest {
             ),
             desiredMethod = network.reticulum.lxmf.DeliveryMethod.OPPORTUNISTIC
         )
-        val deferred = async { withTimeout(10_000) { session.incoming.first { it.type == "evidence" } } }
+        val upgrade = async { withTimeoutOrNull(3_000) { session.signalingMustUpgrade.first() } }
+        val evidenceSeen = async { withTimeoutOrNull(1_500) { session.incoming.first { it.type == "evidence" } } }
         yield()
         session.handleInbound(msg)
 
-        val inbound = deferred.await()
-        assertEquals("evidence", inbound.type)
-        assertEquals(peerId, inbound.fromPeerId)
-        val metaStr = inbound.data.toString(Charsets.UTF_8)
-        assertTrue(
-            "evidence meta must carry escrow_id for the dispute feed, got: $metaStr",
-            metaStr.contains("\"escrow_id\":\"escrow_1\"")
-        )
-        // Slice 2: the image must ride in the meta as base64 so the
-        // arbitrator's applyEvidenceEvent can persist it to the dispute feed
-        // (it reads image_base64, not the file-attachment path).
-        val b64 = Regex("\"image_base64\":\"([^\"]+)\"").find(metaStr)?.groupValues?.get(1)
-        assertNotNull("evidence meta must carry image_base64, got: $metaStr", b64)
-        val decoded = java.util.Base64.getDecoder().decode(b64)
-        assertTrue("image_base64 must round-trip the original image", decoded.contentEquals(image))
+        assertEquals("the legacy-evidence sender must be flagged", peerId, upgrade.await())
+        assertNull("the plaintext evidence meta must NEVER be parsed", evidenceSeen.await())
     }
 
     @Test

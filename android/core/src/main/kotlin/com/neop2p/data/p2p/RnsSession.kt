@@ -304,6 +304,11 @@ class RnsSession(
     private val _peerSeen = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 64)
     val peerSeen: SharedFlow<String> = _peerSeen.asSharedFlow()
 
+    /** C5 (H-3): peerId of a peer whose SEALED signaling could not be
+     *  decrypted/opened (plaintext or tampered) — surfaced as a must-upgrade
+     *  warning by the orchestrator. */
+    val signalingMustUpgrade: SharedFlow<String> = _signalingMustUpgrade.asSharedFlow()
+
     /** Emits an offer-feed announce (digest JSON) from a peer. */
     private val _offerAnnounces = MutableSharedFlow<OfferAnnounce>(replay = 0, extraBufferCapacity = 64)
     val offerAnnounces: SharedFlow<OfferAnnounce> = _offerAnnounces.asSharedFlow()
@@ -1657,26 +1662,39 @@ class RnsSession(
                     _incoming.tryEmit(Inbound("file", peerId, fileData, sourceHex))
                 }
             }
-            // Evidence messages carry the image as a file attachment AND the
-            // meta (escrow_id/submitter/description) as FIELD_CUSTOM_DATA.
-            // The orchestrator's applyEvidenceEvent needs the meta to persist
-            // the evidence to the arbitrator's dispute feed — a file-only
-            // emission would drop it and the evidence would never arrive.
-            // Surface the meta as an Inbound("evidence", meta) so the
-            // orchestrator's evidence handler fires (S75).
+            // C5 (H-3): legacy evidence (meta + attachment) from a peer that
+            // has not upgraded — the plaintext meta is NEVER parsed. Flag and
+            // drop; the sealed-meta envelope path is the only evidence
+            // ingest (post-C4 evidence carries no attachment and arrives via
+            // the regular branch below).
             if (msg.title == "evidence") {
-                val meta = msg.fields[LXMFConstants.FIELD_CUSTOM_DATA] as? ByteArray
-                if (meta != null && meta.size <= MAX_INBOUND_CUSTOM_DATA_BYTES) {
-                    _incoming.tryEmit(Inbound("evidence", peerId, meta, sourceHex))
-                }
+                log("[RnsSession] Dropping legacy unsealed evidence from $peerId — peer must upgrade")
+                _signalingMustUpgrade.tryEmit(peerId)
             }
             return
         }
 
         // Regular envelope: title = app message type, FIELD_CUSTOM_DATA = the
         // app's EnvelopeCodec bytes (binary-safe; content is UTF-8 String).
-        val data = msg.fields[LXMFConstants.FIELD_CUSTOM_DATA] as? ByteArray
+        var data = msg.fields[LXMFConstants.FIELD_CUSTOM_DATA] as? ByteArray
             ?: msg.content.toByteArray(Charsets.UTF_8)
+
+        // C5 (H-3): SEALED signaling types must arrive NP2S-sealed when this
+        // device runs the tier. Plaintext (or undecryptable) signaling is
+        // DROPPED and flagged — never parsed, never trusted. offer_request /
+        // offer (SignalingTypes.PUBLIC_FEED) pass through untouched. The
+        // decrypted evidence meta needs no special branch: the generic
+        // emission below carries Inbound("evidence", …) for the orchestrator.
+        val ikPriv = signalIkPriv
+        if (SignalingTypes.isSealed(msg.title) && ikPriv != null) {
+            val opened = SignalingCrypto.open(data, ikPriv, peerId, myPeerId, msg.title)
+            if (opened == null) {
+                log("[RnsSession] Dropping unsealable ${msg.title} from $peerId — peer must upgrade")
+                _signalingMustUpgrade.tryEmit(peerId)
+                return
+            }
+            data = opened
+        }
         // I5: cap inbound custom data — signaling JSON and chat envelopes are
         // small; a hostile peer must not force an unbounded allocation.
         if (data.size > MAX_INBOUND_CUSTOM_DATA_BYTES) {
