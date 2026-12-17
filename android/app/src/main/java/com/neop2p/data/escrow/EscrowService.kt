@@ -449,6 +449,12 @@ class EscrowService @Inject constructor(
         const val PAYMENT_WINDOW_MS = 60 * 60 * 1000L  // 1 h
         /** Extra window after the payment window before auto-DISPUTED. */
         const val PAYMENT_GRACE_MS = 60 * 60 * 1000L  // 1 h grace
+
+        /** L-1 (2026-12-17 audit): non-mainnet builds target the **testnet4**
+         *  CHAIN (`ExplorerRegistry.testnet4`). `TestNet3Params` is for address
+         *  FORMATTING only — the `tb…`/`m…` encodings are identical on
+         *  testnet4 — QA funding must be on testnet4; testnet3 coins are
+         *  invisible to the explorers. Mirrors `NetworkParams.forName`. */
         private val NET_PARAMS: NetworkParameters by lazy {
             if (NeoP2PConfig.network == "mainnet") {
                 Log.w(TAG, "⚠️ MAINNET MODE — real funds at risk!")

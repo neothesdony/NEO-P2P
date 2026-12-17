@@ -17,6 +17,13 @@ import org.bitcoinj.params.TestNet3Params
  *
  * Mirrors `EscrowService.NET_PARAMS`: anything other than `"mainnet"` is
  * testnet3.
+ *
+ * L-1 (2026-12-17 audit): non-mainnet builds target the **testnet4** CHAIN
+ * (`ExplorerRegistry.testnet4` — every explorer query hits testnet4).
+ * `TestNet3Params` here is used for address FORMATTING only: the `tb…`/`m…`
+ * encodings are identical on testnet4, so a testnet4 deposit verifies
+ * against these params. QA funding MUST be on testnet4 — testnet3 coins are
+ * invisible to the explorers and can never confirm.
  */
 object NetworkParams {
     fun forName(network: String): NetworkParameters =

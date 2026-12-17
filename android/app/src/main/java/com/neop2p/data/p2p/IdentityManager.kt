@@ -555,6 +555,11 @@ class IdentityManager @Inject constructor(
         }
     }
 
+    /** L-1 (2026-12-17 audit): non-mainnet builds target the **testnet4**
+     *  CHAIN (`ExplorerRegistry.testnet4`); `TestNet3Params` is for address
+     *  FORMATTING only — the `tb…`/`m…` encodings are identical on testnet4.
+     *  QA funding must be on testnet4; testnet3 coins are invisible to the
+     *  explorers. */
     private val params: NetworkParameters
         get() = if (NeoP2PConfig.network == "mainnet") MainNetParams.get() else TestNet3Params.get()
 
