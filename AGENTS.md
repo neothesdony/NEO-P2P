@@ -200,7 +200,7 @@ Single-context layout: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain
 
 ## CI
 
-CI was REMOVED 2026-12-17 (owner decision: not needed — Actions had been disabled repo-wide, so the pipeline never actually ran before that day). All verification is local: the **Commands** matrix + **Verify after changes** above. `.github/workflows/release.yml` (manual `workflow_dispatch` release builder) is kept. The gate scripts under `.github/scripts/` (`check-http-chokepoint.sh`, `check-network-invariant.sh`, `build-forks.sh`) stay runnable by hand, e.g. `bash .github/scripts/check-network-invariant.sh main` from the repo root. iOS is not in any build.
+CI was REMOVED 2026-12-17 (owner decision: not needed — Actions had been disabled repo-wide, so the pipeline never actually ran before that day). All verification is local: the **Commands** matrix + **Verify after changes** above. `.github/workflows/` is UNTRACKED (owner decision 2026-12-18, purged from GitHub): `release.yml` (manual `workflow_dispatch` release builder) survives only in the working tree, ignored via `.git/info/exclude` — never commit workflow files. The gate scripts under `.github/scripts/` (`check-http-chokepoint.sh`, `check-network-invariant.sh`, `build-forks.sh`) stay tracked and runnable by hand, e.g. `bash .github/scripts/check-network-invariant.sh main` from the repo root. iOS is not in any build.
 
 ## Sub-module instruction files
 
