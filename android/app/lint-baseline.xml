@@ -183,7 +183,7 @@
         errorLine1="kotlin = &quot;2.4.20&quot;"
         errorLine2="         ~~~~~~~~">
         <location
-            file="$HOME/neop2p-reticulum/android/gradle/libs.versions.toml"
+            file="../gradle/libs.versions.toml"
             line="3"
             column="10"/>
     </issue>
@@ -194,7 +194,7 @@
         errorLine1="kotlin = &quot;2.4.20&quot;"
         errorLine2="         ~~~~~~~~">
         <location
-            file="$HOME/neop2p-reticulum/android/gradle/libs.versions.toml"
+            file="../gradle/libs.versions.toml"
             line="3"
             column="10"/>
     </issue>
@@ -205,7 +205,7 @@
         errorLine1="kotlin = &quot;2.4.20&quot;"
         errorLine2="         ~~~~~~~~">
         <location
-            file="$HOME/neop2p-reticulum/android/gradle/libs.versions.toml"
+            file="../gradle/libs.versions.toml"
             line="3"
             column="10"/>
     </issue>
