@@ -9,7 +9,7 @@ own licenses. This file satisfies the notice requirements of those licenses.
 - Source: https://github.com/torlando-tech/reticulum-kt (fork of
   https://github.com/markqvist/Reticulum)
 - Used as: `com.github.torlando-tech.reticulum-kt:rns-core`,
-  `com.github.torlando-tech.reticulum-kt:rns-interfaces` (version `0.1.0-1a7f6193`,
+  `com.github.torlando-tech.reticulum-kt:rns-interfaces` (version `0.1.0-6e9b352f`,
   resolved from the checked-in `android/thirdparty-repo` file-based Maven repo)
 - License: Mozilla Public License 2.0 (MPL-2.0)
 - MPL-2.0 requires that the source code of the covered files be made
@@ -20,7 +20,7 @@ own licenses. This file satisfies the notice requirements of those licenses.
 
 - Source: https://github.com/torlando-tech/LXMF-kt (fork of
   https://github.com/markqvist/LXMF)
-- Used as: `com.github.torlando-tech.LXMF-kt:lxmf-core` (version `0.1.0-74d343a0`,
+- Used as: `com.github.torlando-tech.LXMF-kt:lxmf-core` (version `0.1.0-3f8bf66c`,
   resolved from the checked-in `android/thirdparty-repo` file-based Maven repo)
 - License: Mozilla Public License 2.0 (MPL-2.0)
 - The fork source is available at the URL above.
@@ -36,13 +36,13 @@ own licenses. This file satisfies the notice requirements of those licenses.
 ## Bouncy Castle — MIT-style (public domain / Bouncy Castle License)
 
 - Source: https://www.bouncycastle.org/
-- Used as: `org.bouncycastle:bcprov-jdk18on:1.86`
+- Used as: `org.bouncycastle:bcprov-jdk18on:1.87`
 - License: Bouncy Castle License (MIT-style, permissive)
 
 ## SQLCipher — BSD-style
 
 - Source: https://www.zetetic.net/sqlcipher/
-- Used as: `net.zetetic:sqlcipher-android:4.19.0` (the actively-maintained,
+- Used as: `net.zetetic:sqlcipher-android:4.22.0` (the actively-maintained,
   16 KB-aligned artifact — not the frozen `android-database-sqlcipher`)
 - License: BSD-style (SQLCipher is a fork of SQLite, public domain)
 
@@ -53,17 +53,17 @@ All other dependencies are used under their respective permissive licenses
 significant ones, with the versions pinned in
 `android/gradle/libs.versions.toml`:
 
-- AndroidX / Jetpack Compose (Compose BOM 2026.09.00), Navigation 2.10.2,
-  DataStore 1.2.1, WorkManager 2.12.0, Lifecycle 2.11.0 — Apache-2.0
-- Hilt (Dagger) 2.60.1 — Apache-2.0
+- AndroidX / Jetpack Compose (Compose BOM 2026.12.00), Navigation 2.10.2,
+  DataStore 1.3.0, WorkManager 2.12.0, Lifecycle 2.11.1 — Apache-2.0
+- Hilt (Dagger) 2.61 — Apache-2.0
 - Room 2.8.5 — Apache-2.0
-- Ktor client 3.6.0 (app) and Ktor server 3.6.0 (`:admind` loopback console) — Apache-2.0
+- Ktor client 3.6.3 (app) and Ktor server 3.6.3 (`:admind` loopback console) — Apache-2.0
 - OkHttp (Ktor engine; `CertificatePinner` pins explorer hosts in `ExplorerPins`) — Apache-2.0
-- kotlinx.serialization 1.11.0 and kotlinx-coroutines 1.11.0 — Apache-2.0
+- kotlinx.serialization 1.13.0 and kotlinx-coroutines 1.11.0 — Apache-2.0
 - SLF4J Simple 2.0.20 — MIT
 - ZXing core 3.5.4 / zxing-android-embedded 4.3.0 — Apache-2.0
 - Android desugaring (`desugar_jdk_libs`) 2.1.5 — Apache-2.0
-- SQLite JDBC 3.53.4.0 (`:admind` daemon, no Android/Room on desktop JVM) — Apache-2.0
+- SQLite JDBC 3.55.0.0 (`:admind` daemon, no Android/Room on desktop JVM) — Apache-2.0
 
 > The `novacrypto` BIP39/BIP32 entries were removed on 2026-09-24 — BIP-39
 > wordlist handling is implemented in `:core` `data/p2p/Bip39.kt` (loads the

@@ -4,6 +4,16 @@ All notable changes to NEO-P2P will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependency & toolchain campaign (2026-12-17/18).** Gradle 9.7.1 → **9.9.4**, AGP 9.4.1 → **9.5.3**, KSP 2.3.12 → **2.3.16**, Ktor 3.6.0 → **3.6.3** (client + server), Hilt 2.60.1 → **2.61**, Compose BOM 2026.09.00 → **2026.12.00**, Bouncy Castle 1.86 → **1.87** (security release, 12 CVE fixes), SQLCipher 4.19.0 → **4.22.0**, lifecycle 2.11.0 → 2.11.1, kotlinx-serialization 1.11.0 → 1.13.0, core-ktx 1.19.0 → 1.20.0, DataStore 1.2.1 → 1.3.0, biometric 1.1.0 → 1.4.0, tor-android 0.4.9.12 → **0.4.9.18.1** (its AAR metadata forces `compileSdkMinor = 2` — compileSdk 37.2), sqlite-jdbc 3.53.4.0 → 3.55.0.0. Kotlin stays **2.4.20**: the 2.5.0 step was attempted and abandoned — Hilt 2.61's shaded kotlin-metadata caps at 2.4.0. Every step verified with the full local matrix (build + both test suites + lint + release R8 + 16 KB alignment). The lint baseline was rewritten to machine-independent relative paths; `gradle-wrapper.jar` is committed so `./gradlew` works on any checkout.
+
+### Removed
+
+- **CI pipeline (2026-12-17, owner decision).** `.github/workflows/ci.yml` deleted — GitHub Actions had been disabled repo-wide for the repository's whole life, so the pipeline never actually ran; all verification is local (the AGENTS.md commands matrix + the `.github/scripts/` gate scripts run by hand). `.github/workflows/` is untracked entirely (2026-12-18): `release.yml` (manual dispatch builder) survives only in the working tree.
+
+## [v0.5.0] — 2026-12-17
+
 ### Security
 
 - **Sealed (E2EE) escrow & dispute signaling — the `NP2S` tier (2026-12-17 security audit, H-3).** Escrow status, offer lifecycle, disputes, evidence and resolutions no longer travel as readable JSON through the transport node: they are sealed per-message with ephemeral-static X25519 + ChaCha20-Poly1305 (AAD binds both peers and the message type). Signaling keys are distributed via a signed `neop2p.sigkey` announce, trusted only for peers with a verified identity binding. **This is a hard fork:** both trading peers (and the arbitrator daemon) must run a tier build — a peer that has not upgraded stalls visibly with a "must upgrade" warning instead of leaking. The public offer feed and chat are unchanged (chat was already end-to-end encrypted). Transport-node metadata (who/when/size) remains visible by nature of routing.

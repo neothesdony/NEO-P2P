@@ -1,6 +1,6 @@
 # NEO-P2P User Manual
 
-**Version:** v0.2.0 (RNS/LXMF transport)
+**Version:** v0.5.0 (RNS/LXMF transport)
 **Platform:** Android (min SDK 26, target SDK 36)
 **Network:** Bitcoin **mainnet** — real funds. Verify every address before sending.
 

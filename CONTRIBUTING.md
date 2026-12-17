@@ -38,16 +38,16 @@ Report unacceptable behavior as described in [CODE_OF_CONDUCT.md](CODE_OF_CONDUC
 
 #### Prerequisites
 - Android Studio or IntelliJ IDEA
-- **JDK 21** (pinned machine-wide; AGP 9.4.1 rejects newer JDKs — see `AGENTS.md`)
-- compileSdk 37 / targetSdk 36, min SDK 26
-- Gradle 9.7.1 (via `android/gradlew` wrapper)
+- **JDK 21** (pinned machine-wide; AGP 9.5.3 rejects newer JDKs — see `AGENTS.md`)
+- compileSdk 37.2 / targetSdk 36, min SDK 26
+- Gradle 9.9.4 (via `android/gradlew` wrapper)
 
 #### Development Setup
 
 ```bash
 # Clone
-git clone https://code.neop2p.io/thesdony/neo-p2p.git
-cd neo-p2p
+git clone https://github.com/neothesdony/NEO-P2P.git
+cd NEO-P2P
 
 # Build
 cd android
@@ -69,13 +69,14 @@ cd android
 #### Git Workflow
 
 ```
-main              ← testnet network invariant (committed NETWORK = "testnet")
-  └─ v0.2.x        ← mainnet release branch (committed NETWORK = "mainnet")
+main              ← mainnet network invariant (committed NETWORK = "mainnet")
+  └─ v0.x.y        ← release / QA branch (keeps the network it was cut for;
+       │              e.g. the v0.5.0 testnet QA line)
        └─ feature/your-feature
        └─ fix/your-bugfix
 ```
 
-1. Branch from the current release branch (or `main` for testnet-only work)
+1. Branch from `main` (or the current release/QA branch)
 2. Commit messages: `type(scope): description`
    - `feat(escrow): add 2-of-3 multisig generation`
    - `fix(chat): decrypt crash on null session`
@@ -83,8 +84,9 @@ main              ← testnet network invariant (committed NETWORK = "testnet")
 3. PR back to that base branch
 4. Squash merge on approval
 
-> **Network invariant:** the committed `NETWORK` value must be `mainnet` on every
-> branch except `main`, where it must be `testnet` (see `AGENTS.md`).
+> **Network invariant:** the committed `NETWORK` value must be `mainnet` on
+> `main` (the release line carries real funds); feature/QA branches keep the
+> network they were cut for (e.g. the `v0.5.0` testnet QA line) — see `AGENTS.md`.
 
 #### Testing
 
@@ -97,7 +99,7 @@ main              ← testnet network invariant (committed NETWORK = "testnet")
 ./gradlew :app:testDebugUnitTest
 
 # Run instrumented tests
-./gradlew connectedAndroidTest
+./gradlew connectedDebugAndroidTest
 ```
 
 ## Infrastructure Contributions
