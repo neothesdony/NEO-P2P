@@ -16,8 +16,7 @@ work = "2.12.0"
 serialization = "1.13.0"
 ksp = "2.3.16"
 sqlite-jdbc = "3.53.4.0"
-tor-android = "0.4.9.12"
-jtorctl = "0.4.5.7"
+tor-android = "0.4.9.18.1"
 
 [libraries]
 # Compose
@@ -83,9 +82,11 @@ bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "boun
 # bitcoinj (Bitcoin transaction building, PSBT, multisig)
 bitcoinj = { module = "org.bitcoinj:bitcoinj-core", version.ref = "bitcoinj" }
 
-# Tor (embedded C-Tor + control port). NDK 29 build → 16 KB-aligned.
+# Tor (embedded C-Tor + control port). Since 0.4.9.18.1 the AAR bundles the
+# jtorctl control classes (net.freehaven.tor.control.*) — no separate jtorctl
+# dependency (it would duplicate classes). arm64-v8a/x86_64 libtor.so are
+# 16 KB-aligned (the ABIs we package); the AAR's armeabi-v7a build is not.
 tor-android = { module = "info.guardianproject:tor-android", version.ref = "tor-android" }
-jtorctl = { module = "info.guardianproject:jtorctl", version.ref = "jtorctl" }
 
 # Coroutines
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }

@@ -53,10 +53,10 @@ jobs:
         if: steps.android_sdk.outputs.present == 'false'
         uses: android-actions/setup-android@v3
 
-      # tor-android 0.4.9.12 forces compileSdkMinor = 1 (its AAR metadata
-      # declares minCompileMinorSdk=1), so the build needs SDK Platform 37.1.
+      # tor-android 0.4.9.18.1 forces compileSdkMinor = 2 (its AAR metadata
+      # declares minCompileMinorSdk=2), so the build needs SDK Platform 37.2.
       # The hosted runner image ships android-37 (minor 0) only.
-      - name: Install Android SDK Platform 37.1
+      - name: Install Android SDK Platform 37.2
         working-directory: .
         run: |
           set -euo pipefail
@@ -74,9 +74,9 @@ jobs:
           # pipeline returns 141 and would abort the whole job — `|| true` must
           # cover the entire pipeline, not just sdkmanager.
           yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
-          yes | "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-37.1" || true
-          "$SDKMANAGER" --sdk_root="$SDK" --list_installed | grep -F "platforms;android-37.1" \
-            || echo "platforms;android-37.1 not confirmed installed; AGP will auto-download if needed"
+          yes | "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-37.2" || true
+          "$SDKMANAGER" --sdk_root="$SDK" --list_installed | grep -F "platforms;android-37.2" \
+            || echo "platforms;android-37.2 not confirmed installed; AGP will auto-download if needed"
 
       # F1 (2026-09-23): the pinned RNS/LXMF fork artifacts are checked into
       # android/thirdparty-repo and resolved from there — no mavenLocal, no
@@ -186,8 +186,8 @@ jobs:
           java-version: 21
           distribution: temurin
 
-      # compileSdk 37.1 (tor-android metadata); the runner image ships 37.0.
-      - name: Install Android SDK Platform 37.1
+      # compileSdk 37.2 (tor-android metadata); the runner image ships 37.0.
+      - name: Install Android SDK Platform 37.2
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -198,7 +198,7 @@ jobs:
             exit 0
           fi
           yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null || true
-          yes | "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-37.1" || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-37.2" || true
 
       # Only the migration class: the debug build on v0.3.0 is mainnet, and
       # DebugNetworkGate blocks any Activity-launching smoke test. These tests
@@ -226,7 +226,7 @@ jobs:
         uses: actions/checkout@v4
 
       # Reuses the jars staged by build-and-test: that job already provisions
-      # SDK 37.1 and the Gradle cache, so the scan does not pay for a second
+      # SDK 37.2 and the Gradle cache, so the scan does not pay for a second
       # Android build.
       - name: Download resolved runtime dependencies
         uses: actions/download-artifact@v4

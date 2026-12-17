@@ -31,9 +31,9 @@ val gitCommitCount = providers.exec {
 android {
     namespace = "com.neop2p"
     compileSdk = 37
-    // tor-android 0.4.9.12 declares minCompileMinorSdk=1 (its NDK 29 build
-    // targets API 37.1); compile against 37.1 so the AAR metadata check passes.
-    compileSdkMinor = 1
+    // tor-android 0.4.9.18.1 declares minCompileMinorSdk=2 (its NDK build
+    // targets API 37.2); compile against 37.2 so the AAR metadata check passes.
+    compileSdkMinor = 2
 
     signingConfigs {
         create("release") {
@@ -259,9 +259,10 @@ dependencies {
         exclude(group = "org.bouncycastle")
     }
 
-    // Tor (embedded C-Tor + control port)
+    // Tor (embedded C-Tor + control port). The AAR bundles the jtorctl
+    // control classes since 0.4.9.18.1 — do NOT re-add a separate jtorctl
+    // dependency (duplicate classes at :app:checkDebugDuplicateClasses).
     implementation(libs.tor.android)
-    implementation(libs.jtorctl)
 
     // Core library desugaring (for Java 8+ APIs on older Android)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
