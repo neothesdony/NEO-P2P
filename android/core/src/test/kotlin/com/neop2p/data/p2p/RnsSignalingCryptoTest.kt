@@ -1,0 +1,267 @@
+package com.neop2p.data.p2p
+
+import com.neop2p.NeoP2PConfig
+import kotlinx.coroutines.runBlocking
+import network.reticulum.destination.Destination
+import network.reticulum.identity.Identity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.msgpack.core.MessagePack
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+
+/**
+ * C4 (H-3, 2026-12-17 audit): outbound signaling sealing.
+ *
+ * Reticulum is a JVM-wide singleton (two sessions cannot exchange real
+ * packets in-process — see RnsSessionTest's header), so these tests drive
+ * the REAL seal/queue/resend code paths and observe the outbound payload
+ * through the internal test seams ([RnsSession.lastSealedSignaling],
+ * [RnsSession.pendingResendDataFor]) — the same seam style as
+ * handleInbound/deliverToSession. The peer's announces are hand-fed via
+ * the internal handlers (RnsSessionBindingTest pattern).
+ *
+ * Coverage:
+ *  - sealed send: SEALED types go out NP2S-framed and open with the
+ *    recipient's static IK (AAD binds peers + title);
+ *  - fail-closed: a peer without a sigkey never receives plaintext —
+ *    the send fails with must-upgrade and the PLAINTEXT json is queued
+ *    (B-3 queue invariant);
+ *  - resend: the queued plaintext is sealed EXACTLY ONCE at resend time
+ *    (B-3 — no double-seal, no plaintext leak);
+ *  - B-3 branch fix: the in-sendSignaling failure branches (arbitrator
+ *    unverified) queue plaintext, never sealed bytes;
+ *  - legacy seam: a session without signalIkPriv keeps plaintext (existing
+ *    JVM tests rely on this).
+ */
+class RnsSignalingCryptoTest {
+
+    private val ourLibp2pPriv = ByteArray(32) { (it + 11).toByte() }
+    private val ourPeerId =
+        KeyDerivation.deriveLibp2pPeerIdFromPublicKey(KeyDerivation.ed25519Public(ourLibp2pPriv))
+
+    private val peerLibp2pPriv = ByteArray(32) { (it + 23).toByte() }
+    private val peerId =
+        KeyDerivation.deriveLibp2pPeerIdFromPublicKey(KeyDerivation.ed25519Public(peerLibp2pPriv))
+
+    /** The RECIPIENT's (peer's) signaling X25519 keypair — announced via sigkey. */
+    private val peerIkPriv = ByteArray(32) { (it + 31).toByte() }
+    private val peerIkPubHex = x25519Public(peerIkPriv).toHex()
+
+    /** OUR signaling X25519 private key (the session's signalIkPriv). */
+    private val ourIkPriv = ByteArray(32) { (it + 47).toByte() }
+
+    private fun x25519Public(priv: ByteArray): ByteArray =
+        org.bouncycastle.crypto.params.X25519PrivateKeyParameters(priv, 0).generatePublicKey().encoded
+
+    private fun newSession(signalIkPriv: ByteArray?): RnsSession {
+        val configDir = Files.createTempDirectory("rns-sigcrypto-test-").toFile()
+        val session = RnsSession(
+            configDir = configDir.absolutePath,
+            seed = ByteArray(64) { (it + 5).toByte() },
+            myPeerId = ourPeerId,
+            signalIkPriv = signalIkPriv,
+        )
+        session.start().getOrThrow()
+        return session
+    }
+
+    private fun peerRnsIdentity(seedByte: Int): Identity =
+        Identity.fromPrivateKey(KeyDerivation.rnsIdentity(ByteArray(64) { (it + seedByte).toByte() }))
+
+    private fun destHash(seedByte: Int): ByteArray = ByteArray(32) { (it + seedByte).toByte() }
+
+    private fun peerDestHash(identity: Identity): ByteArray =
+        Destination.hashFromNameAndIdentity("lxmf.delivery", identity)
+
+    private fun packDeliveryAnnounce(displayName: String): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        MessagePack.newDefaultPacker(buffer).use { packer ->
+            packer.packArrayHeader(2)
+            val nameBytes = displayName.toByteArray(Charsets.UTF_8)
+            packer.packBinaryHeader(nameBytes.size)
+            packer.writePayload(nameBytes)
+            packer.packNil()
+        }
+        return buffer.toByteArray()
+    }
+
+    private fun bindingAppData(libp2pPriv: ByteArray, peerId: String, identity: Identity, destHex: String): ByteArray {
+        val sig = PeerBinding.sign(libp2pPriv, PeerBinding.message(peerId, identity.hexHash, destHex))
+        val buffer = ByteArrayOutputStream()
+        MessagePack.newDefaultPacker(buffer).use { packer ->
+            packer.packArrayHeader(3)
+            packer.packString(peerId)
+            packer.packString(KeyDerivation.ed25519Public(libp2pPriv).toHex())
+            packer.packString(sig)
+        }
+        return buffer.toByteArray()
+    }
+
+    private fun packSigkey(ikPubHex: String, sigHex: String): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        MessagePack.newDefaultPacker(buffer).use { packer ->
+            packer.packArrayHeader(2)
+            packer.packString(ikPubHex)
+            packer.packString(sigHex)
+        }
+        return buffer.toByteArray()
+    }
+
+    /** Delivery announce + (optionally) verified identity binding + sigkey. */
+    private fun registerUpgradedPeer(session: RnsSession, withSigkey: Boolean) {
+        val peerIdentity = peerRnsIdentity(21)
+        val deliveryDest = peerDestHash(peerIdentity)
+        Identity.remember(
+            packetHash = ByteArray(32) { 0x11 },
+            destHash = deliveryDest,
+            publicKey = peerIdentity.getPublicKey(),
+            appData = null
+        )
+        session.handlePeerAnnounce(deliveryDest, peerIdentity, packDeliveryAnnounce(peerId))
+        val identityDest = destHash(90)
+        session.handleIdentityAnnounce(
+            identityDest, peerIdentity,
+            bindingAppData(peerLibp2pPriv, peerId, peerIdentity, identityDest.toHex())
+        )
+        if (withSigkey) {
+            val sigkeyDest = destHash(91)
+            val sig = PeerBinding.sign(peerLibp2pPriv, PeerBinding.sigkeyMessage(peerId, peerIkPubHex, sigkeyDest.toHex()))
+            session.handleSigkeyAnnounce(sigkeyDest, peerIdentity, packSigkey(peerIkPubHex, sig))
+        }
+    }
+
+    @Test
+    fun `C4 sealed signaling is NP2S-framed and opens with the recipient IK`() = runBlocking {
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            assertEquals(peerIkPubHex, session.sigkeyIkFor(peerId))
+
+            val res = session.sendEscrowStatus(peerId, "escrow_1", "FUNDED", mapOf("funding_tx_id" to "abc"))
+            assertTrue("sealed send must succeed: ${res.exceptionOrNull()}", res.isSuccess)
+
+            val env = session.lastSealedSignaling["escrow_status"]
+            assertNotNull("escrow_status must have been sealed", env)
+            assertTrue(SignalingCrypto.isEnvelope(env!!))
+            val opened = SignalingCrypto.open(env, peerIkPriv, ourPeerId, peerId, "escrow_status")
+            assertNotNull("envelope must open with the recipient IK", opened)
+            assertTrue(
+                "opened payload must be the original escrow JSON",
+                String(opened!!).contains("escrow_1")
+            )
+            // A different type must NOT open (AAD binds the title).
+            assertNull(SignalingCrypto.open(env, peerIkPriv, ourPeerId, peerId, "dispute"))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C4 missing peer sigkey fails closed and queues plaintext`() = runBlocking {
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = false)
+            assertNull(session.sigkeyIkFor(peerId))
+
+            val res = session.sendEscrowStatus(peerId, "escrow_2", "FUNDED", emptyMap())
+            assertTrue("send to an unkeyed peer must fail closed", res.isFailure)
+            assertTrue(
+                "failure must be the must-upgrade error: ${res.exceptionOrNull()?.message}",
+                res.exceptionOrNull()?.message?.contains("signaling key") == true
+            )
+
+            // B-3 queue invariant: the queued payload is PLAINTEXT.
+            val queued = session.pendingResendDataFor(peerId, "escrow_status")
+            assertNotNull("the failed send must be queued", queued)
+            assertFalse("queued payload must be plaintext, never sealed", SignalingCrypto.isEnvelope(queued!!))
+            assertTrue(String(queued).contains("escrow_2"))
+            assertEquals(1, session.pendingResendCountFor(peerId))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C4+B3 queued send is sealed exactly once when resent after the peer upgrades`() = runBlocking {
+        val session = newSession(ourIkPriv)
+        try {
+            registerUpgradedPeer(session, withSigkey = false)
+            assertTrue(session.sendEscrowStatus(peerId, "escrow_3", "FUNDED", emptyMap()).isFailure)
+            val queuedBefore = session.pendingResendDataFor(peerId, "escrow_status")
+            assertNotNull(queuedBefore)
+            assertFalse(SignalingCrypto.isEnvelope(queuedBefore!!))
+
+            // The peer upgrades: sigkey announce lands, then a fresh delivery
+            // announce triggers resendFailedSignaling.
+            val peerIdentity = peerRnsIdentity(21)
+            val sigkeyDest = destHash(91)
+            val sig = PeerBinding.sign(peerLibp2pPriv, PeerBinding.sigkeyMessage(peerId, peerIkPubHex, sigkeyDest.toHex()))
+            session.handleSigkeyAnnounce(sigkeyDest, peerIdentity, packSigkey(peerIkPubHex, sig))
+            session.handlePeerAnnounce(
+                peerDestHash(peerIdentity), peerIdentity, packDeliveryAnnounce(peerId)
+            )
+
+            // The resend went out SEALED — exactly one envelope, opening to
+            // the ORIGINAL plaintext (no double-seal, no plaintext leak).
+            val env = session.lastSealedSignaling["escrow_status"]
+            assertNotNull("the resent payload must be sealed", env)
+            assertTrue(SignalingCrypto.isEnvelope(env!!))
+            val opened = SignalingCrypto.open(env, peerIkPriv, ourPeerId, peerId, "escrow_status")
+            assertNotNull(opened)
+            assertTrue(String(opened!!).contains("escrow_3"))
+            assertEquals("the queued entry must be cleared after a successful resend", 0, session.pendingResendCountFor(peerId))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C4+B3 arbitrator-unverified branch queues plaintext, never sealed bytes`() = runBlocking {
+        // Legacy seam (signalIkPriv == null): the in-sendSignaling failure
+        // branch (arbitrator binding unverified) must queue the PLAINTEXT
+        // json — the B-3 fix. With the tier active the same branch is
+        // unreachable for an unkeyed arbitrator (sealSignaling throws first
+        // and queues plaintext there too).
+        val session = newSession(null)
+        try {
+            val arbIdentity = peerRnsIdentity(33)
+            val arbDest = peerDestHash(arbIdentity)
+            Identity.remember(
+                packetHash = ByteArray(32) { 0x22 },
+                destHash = arbDest,
+                publicKey = arbIdentity.getPublicKey(),
+                appData = null
+            )
+            session.handlePeerAnnounce(arbDest, arbIdentity, packDeliveryAnnounce(NeoP2PConfig.ARBITRATOR_PEER_ID))
+
+            val res = session.sendDispute(
+                NeoP2PConfig.ARBITRATOR_PEER_ID, "escrow_1", NeoP2PConfig.ARBITRATOR_PEER_ID, "scam", emptyMap()
+            )
+            assertTrue("dispute to an unverified arbitrator must fail closed", res.isFailure)
+
+            val queued = session.pendingResendDataFor(NeoP2PConfig.ARBITRATOR_PEER_ID, "dispute")
+            assertNotNull("the failed arbitration send must be queued", queued)
+            assertFalse("queued payload must be plaintext, never sealed", SignalingCrypto.isEnvelope(queued!!))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `C4 legacy seam null signalIkPriv keeps plaintext (existing JVM tests unaffected)`() = runBlocking {
+        val session = newSession(null)
+        try {
+            registerUpgradedPeer(session, withSigkey = true)
+            val res = session.sendEscrowStatus(peerId, "escrow_5", "FUNDED", emptyMap())
+            assertTrue("plaintext send must succeed on the legacy seam: ${res.exceptionOrNull()}", res.isSuccess)
+            assertNull("nothing may be sealed on the legacy seam", session.lastSealedSignaling["escrow_status"])
+        } finally {
+            session.stop()
+        }
+    }
+}

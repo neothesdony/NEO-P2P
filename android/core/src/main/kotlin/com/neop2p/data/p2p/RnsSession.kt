@@ -1132,25 +1132,27 @@ class RnsSession(
             append(",\"submitter\":\"").append(submitter).append("\"")
             append(",\"description\":\"").append(jsonEscape(description)).append("\"")
             append(",\"mime_type\":\"").append(mimeType).append("\"")
-            // The image rides BOTH as a file attachment (counterparty chat
-            // bubble) AND as base64 in the meta — the arbitrator's dispute
-            // feed persists it via applyEvidenceEvent, which reads
-            // image_base64 (P2POrchestrator). Images are UI-capped at 60KB →
-            // ≤80KB base64, inside the 256KB inbound cap and the 80KB
-            // MAX_EVIDENCE_BASE64_CHARS gate.
+            // C4 (H-3): the image rides ONLY as base64 in the meta — the
+            // arbitrator's dispute feed persists it via applyEvidenceEvent,
+            // which reads image_base64 (P2POrchestrator). The redundant
+            // file-attachment copy is GONE: the chat-side bubble render was
+            // an unencrypted duplicate (B2/M-2 already stopped displaying
+            // unframed files) and C5 stops accepting the attachment path.
+            // Images are UI-capped at 60KB → ≤80KB base64, inside the 256KB
+            // inbound cap and the 80KB MAX_EVIDENCE_BASE64_CHARS gate.
             append(",\"image_base64\":\"").append(java.util.Base64.getEncoder().encodeToString(imageBytes)).append("\"")
             append("}")
         }
+        // C4 (H-3): evidence is a SEALED signaling type — the meta (with the
+        // base64 image) travels as an NP2S envelope. No peer sigkey ->
+        // sealSignaling queues the plaintext and throws (fail closed).
+        val metaBytes = sealSignaling(toPeerId, "evidence", meta.toByteArray(Charsets.UTF_8))
         val msg = LXMessage.create(
             destination = dest,
             source = source,
             content = "",
             title = "evidence",
-            fields = mutableMapOf(
-                LXMFConstants.FIELD_CUSTOM_DATA to meta.toByteArray(Charsets.UTF_8),
-                LXMFConstants.FIELD_FILE_ATTACHMENTS to
-                    listOf(listOf("evidence.jpg".toByteArray(Charsets.UTF_8), imageBytes)),
-            ),
+            fields = mutableMapOf(LXMFConstants.FIELD_CUSTOM_DATA to metaBytes),
             desiredMethod = DeliveryMethod.DIRECT,
         )
         runBlocking { lxmf.handleOutbound(msg) }
@@ -1183,33 +1185,79 @@ class RnsSession(
     )
 
     /** Shared DIRECT LXMF send for JSON signaling payloads. */
+    /** C4 test seam: the last SEALED signaling payload per LXMF title.
+     *  Populated only when the NP2S tier actually sealed (signalIkPriv set
+     *  AND the peer announced a sigkey). */
+    internal val lastSealedSignaling = ConcurrentHashMap<String, ByteArray>()
+
+    /** C4 test seam: the queued resend payload for (peerId, type), if any. */
+    internal fun pendingResendDataFor(peerId: String, type: String): ByteArray? =
+        pendingResends.values.firstOrNull { it.toPeerId == peerId && it.type == type }?.data
+
+    /** C4 test seam: the number of queued resends for [peerId]. */
+    internal fun pendingResendCountFor(peerId: String): Int =
+        pendingResends.values.count { it.toPeerId == peerId }
+
+    /**
+     * C4 (H-3): seal a signaling payload for [toPeerId]. Returns the NP2S
+     * envelope, or the plaintext bytes unchanged when the tier cannot run
+     * (this device has no [signalIkPriv] — test/legacy seam; the chat,
+     * pre-key and ratchet_init envelope paths never come through here, and
+     * the public-feed types are not routed through [sendSignaling]'s sealed
+     * branch). Throws [IllegalStateException] — AFTER queueing the plaintext
+     * for retry — when the PEER has not announced a signaling key: never
+     * fall back to plaintext for a peer that could seal.
+     */
+    private fun sealSignaling(toPeerId: String, type: String, jsonBytes: ByteArray): ByteArray {
+        val ikPriv = signalIkPriv ?: return jsonBytes // legacy/test seam only
+        val ikPubHex = sigkeyIkPubByPeerId[toPeerId]
+            ?: run {
+                queueResend(toPeerId, type, jsonBytes)
+                throw IllegalStateException(
+                    "Peer $toPeerId has not announced a signaling key — both peers must upgrade"
+                )
+            }
+        val sealed = SignalingCrypto.seal(myPeerId, toPeerId, hexToBytes(ikPubHex), type, jsonBytes)
+        lastSealedSignaling[type] = sealed
+        return sealed
+    }
+
     private fun sendSignaling(toPeerId: String, type: String, json: String): Result<Unit> = runCatching {
         val lxmf = router ?: throw IllegalStateException("RNS not started")
-        val data = json.toByteArray(Charsets.UTF_8)
+        val jsonBytes = json.toByteArray(Charsets.UTF_8)
+        // C4 (H-3): SEALED signaling types are NP2S-sealed; the LXMF title
+        // stays plaintext (routing) and is bound into the AEAD's AAD by
+        // SignalingCrypto. offer_request/offer stay plaintext by design
+        // (SignalingTypes.PUBLIC_FEED — their content is already public via
+        // the digest feed).
+        val data = if (SignalingTypes.isSealed(type)) sealSignaling(toPeerId, type, jsonBytes) else jsonBytes
         val rawDestHex = destHashByPeerId[toPeerId]
             ?: run {
                 // Send-time failure (counterparty not announced yet): queue
                 // for retry on their next announce instead of silently
                 // dropping (fixed 2026-09-07 — a MATCHED claim lost here
                 // left the creator OPEN forever).
-                queueResend(toPeerId, type, data)
+                // B-3: the queue invariant is PLAINTEXT — enqueue jsonBytes,
+                // never the sealed `data`.
+                queueResend(toPeerId, type, jsonBytes)
                 throw IllegalStateException("No RNS path to $toPeerId (peer has not announced)")
             }
         // F1: prefer the destination whose announced identity matches the
         // verified binding, then fail closed for arbitration traffic to the
         // arbitrator — queued for retry until its binding is verified.
+        // B-3: same plaintext-only queue invariant (jsonBytes, not data).
         val destHex: String
         try {
             destHex = pinnedDestHex(toPeerId, rawDestHex)
             assertArbitratorVerified(toPeerId, type, destHex)
         } catch (e: IllegalStateException) {
-            queueResend(toPeerId, type, data)
+            queueResend(toPeerId, type, jsonBytes)
             throw e
         }
         val destHash = hexToBytes(destHex)
         val peerIdentity = Identity.recall(destHash)
             ?: run {
-                queueResend(toPeerId, type, data)
+                queueResend(toPeerId, type, jsonBytes)
                 throw IllegalStateException("Unknown RNS identity for $toPeerId")
             }
         val dest = Destination.create(
@@ -1550,12 +1598,25 @@ class RnsSession(
     private fun resendFailedSignaling(peerId: String) {
         val toResend = pendingResends.values.filter { it.toPeerId == peerId }
         for (pending in toResend) {
+            // C4+B3 (H-3): sealed types are re-sealed AT RESEND TIME — the
+            // queue invariant is PLAINTEXT only, so the wire never sees
+            // plaintext for a sealed type when the tier runs, and a sealed
+            // payload is never sealed twice. A peer without a sigkey yet
+            // keeps its entry WITHOUT burning an attempt: the retry heals
+            // when the peer upgrades and re-announces.
+            val payload = if (SignalingTypes.isSealed(pending.type) && signalIkPriv != null) {
+                val ikPubHex = sigkeyIkPubByPeerId[peerId] ?: continue
+                runCatching {
+                    SignalingCrypto.seal(myPeerId, peerId, hexToBytes(ikPubHex), pending.type, pending.data)
+                        .also { lastSealedSignaling[pending.type] = it } // C4 test seam
+                }.getOrNull() ?: continue
+            } else pending.data
             if (pending.attempts >= MAX_RESEND_ATTEMPTS) {
                 pendingResends.remove("$peerId|${pending.type}|${pending.data.contentHashCode()}")
                 continue
             }
             pending.attempts++
-            val ok = send(peerId, pending.data, pending.type).isSuccess
+            val ok = send(peerId, payload, pending.type).isSuccess
             if (ok) {
                 pendingResends.remove("$peerId|${pending.type}|${pending.data.contentHashCode()}")
             }
