@@ -38,4 +38,19 @@ class PeerBindingTest {
         val sig = PeerBinding.sign(otherPriv, PeerBinding.message(peerId, "AABB", "CCDD"))
         assertFalse(PeerBinding.verify(pub.toHex(), sig, peerId, "AABB", "CCDD"))
     }
+
+    @Test fun `sigkey binding verifies and rejects wrong dest, peerId, or key`() {
+        // C2 (H-3): the sigkey announce binds the X25519 IK to the peerId +
+        // the sigkey dest hash, signed by the libp2p Ed25519 key.
+        val peerId = KeyDerivation.deriveLibp2pPeerIdFromPublicKey(pub)
+        val ikPub = "c".repeat(64)
+        val dest = "d".repeat(32)
+        val sig = PeerBinding.sign(priv, PeerBinding.sigkeyMessage(peerId, ikPub, dest))
+        assertTrue(PeerBinding.verifySigkey(pub.toHex(), sig, peerId, ikPub, dest))
+        assertFalse(PeerBinding.verifySigkey(pub.toHex(), sig, peerId, ikPub, "e".repeat(32)))
+        assertFalse(PeerBinding.verifySigkey(pub.toHex(), sig, "12D3KooWfake", ikPub, dest))
+        assertFalse(PeerBinding.verifySigkey(pub.toHex(), "00".repeat(64), peerId, ikPub, dest))
+        val otherSig = PeerBinding.sign(otherPriv, PeerBinding.sigkeyMessage(peerId, ikPub, dest))
+        assertFalse(PeerBinding.verifySigkey(pub.toHex(), otherSig, peerId, ikPub, dest))
+    }
 }

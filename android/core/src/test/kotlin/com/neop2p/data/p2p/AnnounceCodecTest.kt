@@ -1,6 +1,7 @@
 package com.neop2p.data.p2p
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,5 +60,22 @@ class AnnounceCodecTest {
     @Test
     fun `oversized identity field is rejected`() {
         assertNull(AnnounceCodec.identityFields(bindingPayload("peer", "ab", "c".repeat(257))))
+    }
+
+    @Test
+    fun `sigkeyFields parses a two-element array and rejects wrong shapes`() {
+        fun pack(vararg s: String): ByteArray =
+            MessagePack.newDefaultBufferPacker().use { p ->
+                p.packArrayHeader(s.size); s.forEach { p.packString(it) }; p.toByteArray()
+            }
+        val ok = AnnounceCodec.sigkeyFields(pack("a".repeat(64), "b".repeat(128)))
+        assertNotNull(ok)
+        assertEquals("a".repeat(64), ok!!.ikPubHex)
+        assertEquals("b".repeat(128), ok.sigHex)
+        assertNull(AnnounceCodec.sigkeyFields(pack("short", "b".repeat(128))))  // ikPub wrong length
+        assertNull(AnnounceCodec.sigkeyFields(pack("a".repeat(64), "b".repeat(64))))  // sig wrong length
+        assertNull(AnnounceCodec.sigkeyFields(pack("a".repeat(64))))             // missing sig
+        assertNull(AnnounceCodec.sigkeyFields(pack("a".repeat(64), "b".repeat(128), "c"))) // 3 elems
+        assertNull(AnnounceCodec.sigkeyFields(byteArrayOf(1, 2, 3)))             // garbage
     }
 }

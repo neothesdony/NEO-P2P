@@ -91,6 +91,11 @@ class RnsSession(
      *  announce that cryptographically ties [myPeerId] to our RNS identity.
      *  Null disables the identity announce (tests / legacy callers). */
     private val libp2pPrivKey: ByteArray? = null,
+    /** C2 (H-3): local X25519 signaling identity key (m/44'/999'/0'/0/0 — the
+     *  same IK the chat pre-key bundles carry). Null disables sigkey
+     *  announcing AND NP2S sealing/opening (test seam; production always sets
+     *  it via [RnsTransport]). */
+    private val signalIkPriv: ByteArray? = null,
 ) {
     /** An inbound app-level message: [type] = LXMF title, [data] = envelope bytes. */
     data class Inbound(
@@ -123,6 +128,21 @@ class RnsSession(
     private var offersDest: Destination? = null
     /** `neop2p.identity` destination (F1) — announced with the signed binding. */
     private var identityDest: Destination? = null
+
+    /** `neop2p.sigkey` destination (C2/H-3) — announced with the signed IK. */
+    private var sigkeyDest: Destination? = null
+
+    /** peerId -> verified X25519 IK pub (hex), from verified sigkey announces. */
+    internal val sigkeyIkPubByPeerId = ConcurrentHashMap<String, String>()
+
+    /** peerId -> libp2p Ed25519 pub (hex), cached from VERIFIED identity
+     *  binding announces so sigkey announces can be verified against it. */
+    private val ed25519PubByPeerId = ConcurrentHashMap<String, String>()
+
+    /** C5 (H-3): peers whose signaling could not be decrypted/opened
+     *  (must upgrade). Emitted by handleInbound; surfaced as a warning by
+     *  the orchestrator. */
+    internal val _signalingMustUpgrade = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** Verified peerId <-> RNS destination bindings (F1), fed only by verified
      *  `neop2p.identity` announces. */
     internal val bindingRegistry = PeerBindingRegistry()
@@ -402,6 +422,17 @@ class RnsSession(
             // Announce NOW (the identity dest only exists from here on — an
             // earlier call would be a no-op).
             announceIdentityBinding()
+            // C2 (H-3): the sigkey destination (signed X25519 IK announce).
+            if (signalIkPriv != null) {
+                sigkeyDest = Destination.create(
+                    identity = identity,
+                    direction = DestinationDirection.IN,
+                    type = DestinationType.SINGLE,
+                    appName = "neop2p",
+                    "sigkey",
+                )
+                Transport.registerDestination(sigkeyDest!!)
+            }
         }
         // Parse peer announces: displayName (peerId) + stamp cost. The fork
         // (rns-core Transport.processAnnounce) already remembers every valid
@@ -440,6 +471,18 @@ class RnsSession(
             },
             aspectFilter = "neop2p.identity",
         )
+        // C2 (H-3): sigkey-binding announces (neop2p.sigkey) — the X25519
+        // signaling IK, trusted only for a peerId whose identity binding is
+        // already verified (see handleSigkeyAnnounce).
+        if (sigkeyDest != null) {
+            Transport.registerAnnounceHandler(
+                handler = AnnounceHandler { destHash, announcedIdentity, appData ->
+                    handleSigkeyAnnounce(destHash, announcedIdentity, appData)
+                    false
+                },
+                aspectFilter = "neop2p.sigkey",
+            )
+        }
         // Propagation-node discovery (2026-09-10): the LXMF-kt router ALREADY
         // registers its own `lxmf.propagation` announce handler
         // (LXMRouter.kt:312-321) that parses + persists discovered nodes — the
@@ -1269,6 +1312,33 @@ class RnsSession(
             packer.toByteArray()
         }
         runCatching { dest.announce(appData) }
+        // C2 (H-3): every identity re-announce also refreshes the sigkey.
+        announceSigkeyBinding()
+    }
+
+    /** C2 (H-3): announce the X25519 IK bound to our identity + sigkey dest.
+     *  The signature covers (myPeerId, ikPubHex, sigkeyDest hash) and is
+     *  verifiable against the Ed25519 key of the neop2p.identity binding. */
+    private fun announceSigkeyBinding() {
+        val dest = sigkeyDest ?: return
+        val priv = libp2pPrivKey ?: return
+        val ikPriv = signalIkPriv ?: return
+        try {
+            val ikPub = org.bouncycastle.crypto.params.X25519PrivateKeyParameters(ikPriv, 0)
+                .generatePublicKey().encoded
+            val ikPubHex = ikPub.toHex()
+            val destHex = dest.hash.toHexString()
+            val sig = PeerBinding.sign(priv, PeerBinding.sigkeyMessage(myPeerId, ikPubHex, destHex))
+            val appData = MessagePack.newDefaultBufferPacker().use { packer ->
+                packer.packArrayHeader(2)
+                packer.packString(ikPubHex)
+                packer.packString(sig)
+                packer.toByteArray()
+            }
+            runCatching { dest.announce(appData) }
+        } catch (e: Exception) {
+            log("[RnsSession] Failed to announce sigkey binding: ${e.message}")
+        }
     }
 
     /**
@@ -1296,10 +1366,41 @@ class RnsSession(
                 }
             }
             peerIdByIdentityHash[identityHashHex] = peerId
+            // C2 (H-3): cache the verified Ed25519 pub so a later sigkey
+            // announce from this peer can be verified against it.
+            ed25519PubByPeerId[peerId] = fields.pubKeyHex
         } catch (e: Exception) {
             log("[RnsSession] Failed to parse identity binding announce: ${e.message}")
         }
     }
+
+    /** C2 (H-3): a sigkey announce is trusted ONLY for a peerId whose identity
+     *  binding is already verified, signed by that binding's Ed25519 key over
+     *  the SAME dest hash, with a well-formed IK/sig (enforced by
+     *  [AnnounceCodec.sigkeyFields]). */
+    internal fun handleSigkeyAnnounce(destHash: ByteArray, announcedIdentity: Identity?, appData: ByteArray?) {
+        if (appData == null || appData.isEmpty() || announcedIdentity == null) return
+        try {
+            val fields = AnnounceCodec.sigkeyFields(appData) ?: return
+            val peerId = peerIdByIdentityHash[announcedIdentity.hash.toHexString()] ?: return
+            val edPub = ed25519PubByPeerId[peerId] ?: return
+            val destHex = destHash.toHexString()
+            // Defense-in-depth: the codec enforces lengths; the wire fields
+            // must also be strict lowercase/uppercase hex so a malformed IK
+            // can never enter the map.
+            if (fields.ikPubHex.any { it.code !in '0'.code..'9'.code && it.code !in 'a'.code..'f'.code && it.code !in 'A'.code..'F'.code }) return
+            if (!PeerBinding.verifySigkey(edPub, fields.sigHex, peerId, fields.ikPubHex, destHex)) {
+                log("[RnsSession] Sigkey binding REJECTED for $peerId")
+                return
+            }
+            sigkeyIkPubByPeerId[peerId] = fields.ikPubHex.lowercase()
+        } catch (e: Exception) {
+            log("[RnsSession] Failed to parse sigkey announce: ${e.message}")
+        }
+    }
+
+    /** C2 test seam: the verified IK pub for [peerId], when known. */
+    internal fun sigkeyIkFor(peerId: String): String? = sigkeyIkPubByPeerId[peerId]
 
     /**
      * True when [peerId]'s claim is backed by a verified binding whose RNS

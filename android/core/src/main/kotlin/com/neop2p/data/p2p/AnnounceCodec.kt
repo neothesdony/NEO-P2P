@@ -20,8 +20,11 @@ import org.msgpack.core.MessageUnpacker
 object AnnounceCodec {
     const val MAX_PEER_ID_BYTES = 128
     const val MAX_IDENTITY_FIELD_BYTES = 256
+    const val MAX_SIGKEY_FIELD_BYTES = 256
 
     data class IdentityFields(val peerId: String, val pubKeyHex: String, val signatureHex: String)
+
+    data class SigkeyFields(val ikPubHex: String, val sigHex: String)
 
     /** `[displayName(bin), stampCost]` → the announced peerId, or null when malformed. */
     fun peerIdFromDelivery(appData: ByteArray): String? = runCatching {
@@ -41,6 +44,20 @@ object AnnounceCodec {
             val pub = readString(u, MAX_IDENTITY_FIELD_BYTES) ?: return null
             val sig = readString(u, MAX_IDENTITY_FIELD_BYTES) ?: return null
             IdentityFields(peerId, pub, sig)
+        }
+    }.getOrNull()
+
+    /** C2 (H-3): `[ikPubHex, sigHex]` from the `neop2p.sigkey` announce.
+     *  Bounded BEFORE allocation like every other codec here; the exact wire
+     *  shapes are enforced (32-byte x-only IK = 64 hex, Ed25519 sig = 128
+     *  hex) so the ingest handler never sees a malformed field. */
+    fun sigkeyFields(appData: ByteArray): SigkeyFields? = runCatching {
+        MessagePack.newDefaultUnpacker(appData).use { u ->
+            if (u.unpackArrayHeader() != 2) return null
+            val ik = readString(u, MAX_SIGKEY_FIELD_BYTES) ?: return null
+            val sig = readString(u, MAX_SIGKEY_FIELD_BYTES) ?: return null
+            if (ik.length != 64 || sig.length != 128) return null
+            SigkeyFields(ik, sig)
         }
     }.getOrNull()
 

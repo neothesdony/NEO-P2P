@@ -91,6 +91,10 @@ class RnsTransport @Inject constructor(
             // F1: sign the neop2p.identity binding announce so peers can verify
             // that this peerId really owns this RNS identity.
             libp2pPrivKey = identityManager.getLibp2pPrivateKey(),
+            // C2 (H-3): the X25519 signaling IK for the neop2p.sigkey announce
+            // + NP2S sealing. Null disables the tier — the transport
+            // self-heal retries on the next sweep.
+            signalIkPriv = runCatching { identityManager.getSignalPrivateKey() }.getOrNull(),
         )
         rns.start().getOrThrow()
         session = rns

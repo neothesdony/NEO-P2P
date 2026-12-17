@@ -185,4 +185,59 @@ class RnsSessionBindingTest {
             session.peerIdOfDestHash(spoofDest.toHex())
         )
     }
+
+    private fun packSigkey(ikPubHex: String, sigHex: String): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        MessagePack.newDefaultPacker(buffer).use { packer ->
+            packer.packArrayHeader(2)
+            packer.packString(ikPubHex)
+            packer.packString(sigHex)
+        }
+        return buffer.toByteArray()
+    }
+
+    @Test
+    fun `sigkey announce is stored only for a verified binding with a valid signature - C2`() {
+        val priv = ByteArray(32) { (it + 5).toByte() }
+        val peerId = peerIdFor(priv)
+        val peerIdentity = identity(21)
+        val identityDest = destHash(90)
+        val sigkeyDest = destHash(91)
+
+        // 1. Verified identity binding first.
+        session.handleIdentityAnnounce(
+            identityDest, peerIdentity,
+            bindingAppData(priv, peerId, peerIdentity, identityDest.toHex())
+        )
+        assertEquals(peerIdentity.hexHash, session.verifiedDestFor(peerId))
+
+        // 2. Valid sigkey announce (signed for the sigkey dest) -> IK stored.
+        val ikPub = "c".repeat(64)
+        val sig = PeerBinding.sign(priv, PeerBinding.sigkeyMessage(peerId, ikPub, sigkeyDest.toHex()))
+        session.handleSigkeyAnnounce(sigkeyDest, peerIdentity, packSigkey(ikPub, sig))
+        assertEquals(ikPub, session.sigkeyIkFor(peerId))
+
+        // 3. Bad signature (signed for a DIFFERENT dest) -> rejected, stored
+        //    value unchanged.
+        val ik2 = "d".repeat(64)
+        val badSig = PeerBinding.sign(priv, PeerBinding.sigkeyMessage(peerId, ik2, identityDest.toHex()))
+        session.handleSigkeyAnnounce(sigkeyDest, peerIdentity, packSigkey(ik2, badSig))
+        assertEquals("bad signature must not overwrite", ikPub, session.sigkeyIkFor(peerId))
+
+        // 4. Dest mismatch: signature covers sigkeyDest but the announce is
+        //    delivered on another dest -> rejected.
+        val ik3 = "e".repeat(64)
+        val sig3 = PeerBinding.sign(priv, PeerBinding.sigkeyMessage(peerId, ik3, sigkeyDest.toHex()))
+        session.handleSigkeyAnnounce(destHash(92), peerIdentity, packSigkey(ik3, sig3))
+        assertEquals("dest mismatch must not overwrite", ikPub, session.sigkeyIkFor(peerId))
+
+        // 5. An UNBOUND peerId's sigkey announce is never stored.
+        val otherPriv = ByteArray(32) { (it + 77).toByte() }
+        val otherPeerId = peerIdFor(otherPriv)
+        val otherIdentity = identity(22)
+        val otherIk = "f".repeat(64)
+        val otherSig = PeerBinding.sign(otherPriv, PeerBinding.sigkeyMessage(otherPeerId, otherIk, sigkeyDest.toHex()))
+        session.handleSigkeyAnnounce(sigkeyDest, otherIdentity, packSigkey(otherIk, otherSig))
+        assertNull("unbound peer's sigkey must not be stored", session.sigkeyIkFor(otherPeerId))
+    }
 }
