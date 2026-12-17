@@ -202,6 +202,41 @@ class EscrowService @Inject constructor(
         }
 
         /**
+         * F1 (2026-12-17): the sweep's view for a FUNDING escrow that already
+         * carries a recorded funding txid. Testnet4 explorers have no address
+         * index (ALL_BUT_ADDRESS 404 gap), so the address-recovery promote
+         * path and the cancel-branch deposit guard can never see a deposit
+         * there — a confirmed txid sat un-promoted in-window and the 30-min
+         * timeout sweep would auto-cancel it, stranding sats in the 2-of-3
+         * multisig. The recorded txid travels over /tx, which works on every
+         * network, so the sweep consults it on every pass.
+         *
+         *  - "PROMOTE"  — confirmed at >= required depth: promote in-window.
+         *  - "WAIT"     — confirmed but shallow (E8) or still in mempool: keep
+         *                 FUNDING and make NO cancel decision this sweep.
+         *  - "FALLBACK" — no view (explorer unreachable / no txid): the
+         *                 existing address-index logic decides as before.
+         */
+        fun recordedFundingDecision(
+            txInfo: ChainMonitor.TxInfo?,
+            requiredConfirmations: Int
+        ): String = when {
+            txInfo == null -> "FALLBACK"
+            !txInfo.confirmed -> "WAIT"
+            txInfo.confirmations < requiredConfirmations.coerceAtLeast(1) -> "WAIT"
+            else -> "PROMOTE"
+        }
+
+        /**
+         * F1 (2026-12-17): cancel-branch guard. A recorded funding txid that is
+         * CONFIRMED blocks the FUNDING auto-cancel (the address-index deposit
+         * guard is blind on testnet4, where /tx is the only working view);
+         * unconfirmed / dead / unknown txids keep the legacy cancel behaviour.
+         */
+        fun recordedTxBlocksCancel(txInfo: ChainMonitor.TxInfo?): Boolean =
+            txInfo?.confirmed == true
+
+        /**
          * Cancel-path decision (2026-09-07). A FUNDING escrow with no bound txid
          * and no recorded deposit has nothing on-chain to spend — cancelling it is
          * a local-only state change. Every other cancelable status (FUNDED,
@@ -446,7 +481,7 @@ class EscrowService @Inject constructor(
          * auto-transitions to DISPUTED — never silently auto-refunded, because
          * the buyer may have actually paid.
          */
-        const val PAYMENT_WINDOW_MS = 60 * 60 * 1000L  // 1 h
+        const val PAYMENT_WINDOW_MS = 30 * 60 * 1000L  // 30 min (F4, 2026-12-17: shortened from 1 h at user request)
         /** Extra window after the payment window before auto-DISPUTED. */
         const val PAYMENT_GRACE_MS = 60 * 60 * 1000L  // 1 h grace
 
@@ -1133,6 +1168,31 @@ class EscrowService @Inject constructor(
                 when (status) {
                     EscrowStatus.FUNDING -> {
                         if (!isSeller) continue // buyer mirrors; seller acts
+                        // F1 (2026-12-17): a recorded funding txid is verifiable
+                        // on every network via /tx — testnet4 has no address
+                        // index, so without this the sweep could neither promote
+                        // a confirmed deposit in-window nor stop itself from
+                        // cancelling one at the 30-min timeout. In-window only:
+                        // past the timeout the legacy rebind/recover/cancel
+                        // logic (and the cancel guard below) keeps its semantics,
+                        // including cancelling dead never-confirmed txids.
+                        val recordedTxid = entity.funding_tx_id?.takeIf { it.isNotBlank() }
+                        if (recordedTxid != null && now - entity.created_at <= ESCROW_FUNDING_TIMEOUT_MS) {
+                            val recorded = chainMonitor.getTxInfo(recordedTxid).getOrNull()
+                            val required = entity.required_confirmations.coerceAtLeast(1)
+                            when (EscrowService.recordedFundingDecision(recorded, required)) {
+                                "PROMOTE" -> {
+                                    promoteToFunded(entity.escrow_id, recordedTxid, now)
+                                    continue
+                                }
+                                // Deposit broadcast (mempool) or confirmed but
+                                // shallow: keep FUNDING, re-evaluate next sweep,
+                                // and make no cancel decision while the txid is
+                                // known and shallow/unconfirmed.
+                                "WAIT" -> continue
+                                else -> { /* FALLBACK — address-index logic below */ }
+                            }
+                        }
                         // Nothing deposited yet → just cancel, no on-chain move.
                         // SAFETY: before cancelling a stale FUNDING escrow, check
                         // whether the funding address actually received a deposit
@@ -1185,19 +1245,10 @@ class EscrowService @Inject constructor(
                                 val required = fresh.required_confirmations.coerceAtLeast(1)
                                 when (fundingPromotionDecision(promotion, required)) {
                                     "PROMOTE" -> {
-                                        // recoverFundingTxId upserted the txid; re-read
-                                        // so the promoted row carries it.
-                                        val funded = fresh.copy(status = EscrowStatus.FUNDED.name, funded_at = now)
-                                        db.escrowDao().upsert(funded)
-                                        val domain = funded.toDomain()
-                                        _escrowStates.update { map ->
-                                            map + (entity.escrow_id to EscrowState(escrow = domain, status = "funded", progress = 0.3f))
-                                        }
-                                        _transitions.emit(EscrowTransition(entity.escrow_id, "funded"))
-                                        // The counterparty (buyer) only learns via LXMF escrow_status —
-                                        // without this the buyer stays on "Waiting for
-                                        // confirmation" forever while the seller is FUNDED.
-                                        runCatching { publishEscrowSync(entity.escrow_id, EscrowStatus.FUNDED.name, funded) }
+                                        // recoverFundingTxId upserted the txid; the
+                                        // helper re-reads the row so the promoted
+                                        // entity carries it.
+                                        promoteToFunded(entity.escrow_id, recoveredTxid, now)
                                     }
                                     "WAIT" -> {
                                         Log.w(TAG, "FUNDING escrow ${entity.escrow_id} deposit $recoveredTxid " +
@@ -1220,6 +1271,19 @@ class EscrowService @Inject constructor(
                                 if (partial != null) {
                                     Log.w(TAG, "FUNDING escrow ${entity.escrow_id} has a partial deposit " +
                                         "$partial sats (< ${entity.deposit_amount_sats}) — keeping FUNDING for cancel & refund")
+                                    continue
+                                }
+                                // F1 (2026-12-17): never auto-cancel while a
+                                // recorded funding txid is CONFIRMED — the
+                                // address-index deposit guard is blind on
+                                // testnet4 (404), /tx is not. Dead/unconfirmed
+                                // txids keep the legacy cancel behaviour.
+                                if (EscrowService.recordedTxBlocksCancel(
+                                        entity.funding_tx_id?.takeIf { it.isNotBlank() }
+                                            ?.let { chainMonitor.getTxInfo(it).getOrNull() }
+                                    )
+                                ) {
+                                    Log.w(TAG, "FUNDING escrow ${entity.escrow_id} past timeout but the recorded funding tx is confirmed — NOT cancelling; keeping FUNDING")
                                     continue
                                 }
                                 val updated = entity.copy(status = EscrowStatus.CANCELLED.name)
@@ -1495,6 +1559,30 @@ class EscrowService @Inject constructor(
      * FUNDING escrow whose deposit was already broadcast but not yet verified.
      * A zero balance (or an unreachable explorer) returns false.
      */
+    /**
+     * F1 (2026-12-17): shared FUNDING → FUNDED promotion for the sweep's
+     * recorded-txid path and its timeout address-recovery path. Re-reads the
+     * row so the promoted entity carries any txid rebound by recovery.
+     */
+    private suspend fun promoteToFunded(escrowId: String, txid: String, now: Long) {
+        val fresh = db.escrowDao().getEscrowSync(escrowId) ?: return
+        val funded = fresh.copy(
+            status = EscrowStatus.FUNDED.name,
+            funded_at = now,
+            funding_tx_id = txid
+        )
+        db.escrowDao().upsert(funded)
+        val domain = funded.toDomain()
+        _escrowStates.update { map ->
+            map + (escrowId to EscrowState(escrow = domain, status = "funded", progress = 0.3f))
+        }
+        _transitions.emit(EscrowTransition(escrowId, "funded"))
+        // The counterparty (buyer) only learns via LXMF escrow_status —
+        // without this the buyer stays on "Waiting for confirmation" forever
+        // while the seller is FUNDED.
+        runCatching { publishEscrowSync(escrowId, EscrowStatus.FUNDED.name, funded) }
+    }
+
     private suspend fun hasOnChainDeposit(fundingAddress: String?): Boolean {        if (fundingAddress.isNullOrBlank()) return false
         // Explorer can 429/timeout on first hit — retry 3× before treating a
         // FUNDING escrow as truly unfunded. A transient failure must NOT cause

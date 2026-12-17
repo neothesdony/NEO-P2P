@@ -161,7 +161,7 @@ class EscrowTimeoutTest {
         assertEquals(30L * 60L * 1000L, fundingTimeoutMs)            // 30 min
         assertEquals(2L * 60L * 60L * 1000L, fundedStallTimeoutMs)   // 2 h
         assertEquals(2L * 60L * 60L * 1000L, fundedStallGraceMs)     // 2 h grace
-        assertEquals(60L * 60L * 1000L, paymentWindowMs)             // 1 h
+        assertEquals(30L * 60L * 1000L, paymentWindowMs)             // 30 min (F4, 2026-12-17: shortened from 1 h)
         assertEquals(60L * 60L * 1000L, paymentGraceMs)              // 1 h grace
     }
 
