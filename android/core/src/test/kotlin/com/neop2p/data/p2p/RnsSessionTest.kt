@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import network.reticulum.Reticulum
 import network.reticulum.common.DestinationDirection
@@ -201,6 +202,11 @@ class RnsSessionTest {
         val peer = peerIdentity()
         val peerId = "12D3KooWPeerD"
         registerPeer(peer, peerId)
+        // M-2 (2026-12-17 audit): files are only emitted for a sender with a
+        // VERIFIED identity binding. Record the binding the way a signed
+        // neop2p.identity announce would (the registry seam the pinning
+        // tests below use).
+        session.bindingRegistry.record(peerId, peer.hexHash)
 
         // Keep the packed message under the 500-byte packet MTU — the point
         // is attachment-field parsing, not Resource transfer (that is covered
@@ -240,6 +246,50 @@ class RnsSessionTest {
         assertEquals(peerId, file.fromPeerId)
         assertEquals("receipt.jpg", file.fileName)
         assertTrue(file.data.contentEquals(fileData))
+    }
+
+    @Test
+    fun `inbound file attachment from an unverified sender is dropped - M-2`() = runBlocking {
+        // M-2 (2026-12-17 audit): a self-asserted announce WITHOUT a verified
+        // identity binding must not be able to inject files (fake receipt
+        // screenshots) into a trade thread.
+        val peer = peerIdentity()
+        val peerId = "12D3KooWUnverified"
+        registerPeer(peer, peerId)
+        // NO bindingRegistry.record(...) — the sender stays UNVERIFIED.
+
+        val fileData = ByteArray(64) { it.toByte() }
+        val sourceDest = Destination.create(
+            identity = peer,
+            direction = DestinationDirection.IN,
+            type = DestinationType.SINGLE,
+            appName = "lxmf",
+            "delivery"
+        )
+        val ourDest = session.deliveryDestination()!!
+        val destDest = Destination.create(
+            identity = ourDest.identity,
+            direction = DestinationDirection.OUT,
+            type = DestinationType.SINGLE,
+            appName = "lxmf",
+            "delivery"
+        )
+        val msg = LXMessage.create(
+            destination = destDest,
+            source = sourceDest,
+            content = "",
+            title = "file",
+            fields = mutableMapOf(
+                LXMFConstants.FIELD_FILE_ATTACHMENTS to
+                    listOf(listOf("fake.jpg".toByteArray(Charsets.UTF_8), fileData))
+            ),
+            desiredMethod = network.reticulum.lxmf.DeliveryMethod.OPPORTUNISTIC
+        )
+        val deferred = async { withTimeoutOrNull(3_000) { session.receivedFiles.first() } }
+        yield()
+        deliverToSession(msg.pack())
+
+        assertNull("unverified sender's file must be dropped", deferred.await())
     }
 
     @Test

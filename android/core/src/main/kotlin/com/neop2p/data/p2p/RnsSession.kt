@@ -1480,8 +1480,15 @@ class RnsSession(
                     val fileData = item[1] as? ByteArray ?: continue
                     // I5: cap inbound file size — a hostile peer must not be
                     // able to force an unbounded allocation/disk write.
-                    if (fileData.size > MAX_INBOUND_FILE_BYTES) {
-                        log("[RnsSession] Dropping oversized file ${name.take(64)} (${fileData.size} bytes) from $peerId")
+                    val withinCap = fileData.size <= MAX_INBOUND_FILE_BYTES
+                    // M-2 (2026-12-17 audit): verified-sender gate (fail
+                    // closed) — only a sender with a verified identity
+                    // binding may inject files into a trade thread.
+                    if (!FileIngestGate.mayEmitFile(isVerifiedSender(peerId, sourceHex), withinCap)) {
+                        log(
+                            "[RnsSession] Dropping file '${name.take(64)}' from $peerId" +
+                                (if (!withinCap) " (oversized)" else " (unverified sender)")
+                        )
                         continue
                     }
                     _receivedFiles.tryEmit(ReceivedFile(peerId, name, fileData))

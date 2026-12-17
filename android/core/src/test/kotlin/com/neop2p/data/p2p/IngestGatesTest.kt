@@ -55,4 +55,12 @@ class IngestGatesTest {
         assertEquals("peer", SignalingSenderGate.authorOf(verifiedForSender = true, fromPeerId = "peer"))
         assertNull(SignalingSenderGate.authorOf(verifiedForSender = true, fromPeerId = "  "))
     }
+
+    @Test
+    fun `M-2 files require a verified sender within the size cap`() {
+        assertTrue(FileIngestGate.mayEmitFile(verifiedSender = true, withinSizeCap = true))
+        assertFalse(FileIngestGate.mayEmitFile(verifiedSender = false, withinSizeCap = true))
+        assertFalse(FileIngestGate.mayEmitFile(verifiedSender = true, withinSizeCap = false))
+        assertFalse(FileIngestGate.mayEmitFile(verifiedSender = false, withinSizeCap = false))
+    }
 }

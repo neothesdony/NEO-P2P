@@ -58,3 +58,14 @@ object OfferIngestGate {
     fun creatorIsSource(creatorPeerId: String, sourcePeerId: String): Boolean =
         creatorPeerId.isNotBlank() && creatorPeerId == sourcePeerId
 }
+
+object FileIngestGate {
+    /** M-2 (2026-12-17 audit): inbound LXMF file attachments are only accepted
+     *  from a sender with a VERIFIED identity binding — the same standard every
+     *  signaling type already meets. Without it, a peer that merely announced
+     *  a self-asserted peerId could push fake receipt screenshots into a live
+     *  trade thread. Evidence persistence is unaffected: evidence images ride
+     *  the base64 meta path, which the orchestrator gates separately. */
+    fun mayEmitFile(verifiedSender: Boolean, withinSizeCap: Boolean): Boolean =
+        verifiedSender && withinSizeCap
+}

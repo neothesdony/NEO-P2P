@@ -1056,14 +1056,26 @@ class ChatViewModel @Inject constructor(
         }
         // Inbound LXMF file transfers become chat bubbles. Senders frame the
         // payload with ChatFileEnvelope; unwrap + E2EE-decrypt so the bubble
-        // shows the real size. A legacy sender's raw bytes fall through as-is.
+        // shows the real size.
+        // M-2 (2026-12-17 audit): a chat file MUST be NPF1-framed E2EE
+        // ciphertext that decrypts in this session. The legacy raw-bytes
+        // fall-through is gone: an unwrapped payload (or one that fails to
+        // decrypt) is dropped, never displayed. Evidence images ride the
+        // encrypted evidence-meta path and render in DisputeEvidenceScreen —
+        // not as chat bubbles.
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             rnsTransport.receivedFiles
                 .filter { it.fromPeerId == currentPeerId }
                 .collect { file ->
                     val plain = ChatFileEnvelope.unwrap(file.data)
                         ?.let { ct -> signalProtocol.decrypt(currentPeerId, offerId, ct).getOrNull() }
-                        ?: file.data
+                    if (plain == null) {
+                        android.util.Log.w(
+                            "ChatScreen",
+                            "Dropping unframed/undecryptable file from ${file.fromPeerId}"
+                        )
+                        return@collect
+                    }
                     appendMessage(
                         ChatMessage(
                             messageId = "rns_file_recv_${System.currentTimeMillis()}",
