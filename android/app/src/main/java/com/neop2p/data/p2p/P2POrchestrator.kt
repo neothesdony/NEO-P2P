@@ -149,6 +149,7 @@ class P2POrchestrator @Inject constructor(
             expectedInviteHash = peerBindingStore.expectedFor(peerId),
             storedSessionHash = signal.storedIdentityHash(peerId),
         )
+        Log.i(TAG, "handlePreKeyBundle from $peerId (${bundleBytes.size}B) verdict=$verdict")
         when (verdict) {
             ChatSessionBindingGate.Verdict.ALLOW ->
                 establishPreKeySession(peerId, bundleBytes, authenticated, verifiedIdentityHash)
@@ -187,6 +188,7 @@ class P2POrchestrator @Inject constructor(
         ).onSuccess {
             peerBindingStore.clearWarning(peerId)
             deferredPreKeyBundles.remove(peerId)
+            Log.i(TAG, "PreKey session established with $peerId (hadSession=$hadSession)")
             if (!hadSession) {
                 signal.sendPreKeyBundle(peerId)
                     .onSuccess { reply ->
@@ -202,6 +204,7 @@ class P2POrchestrator @Inject constructor(
                 val init = EnvelopeCodec.encode(AppMessage.RatchetInit(peerId, header))
                 val ok = rnsTransport.send(peerId, init.data, init.type).isSuccess
                 if (!ok) queue.send(peerId, AppMessage.RatchetInit(peerId, header))
+                Log.i(TAG, "ratchet_init sent to $peerId (ok=$ok)")
             }
         }.onFailure { err ->
             Log.w(TAG, "Chat session with $peerId not established: ${err.message}")
@@ -360,6 +363,17 @@ class P2POrchestrator @Inject constructor(
                     // sit until the requester's next announce (≤20s) and blow
                     // the requester's handshake wait.
                     is AppMessage.PreKeyRequest -> {
+                        // F5 (2026-12-17): a peer re-requesting means ITS session
+                        // for us is broken or missing. The ratchet only converges
+                        // from a clean epoch on both ends, and our pending
+                        // ratchet_init header died with the process that created
+                        // it — so a kept session can never re-sync (observed
+                        // 2026-12-17: buyer kept an advanced stale session,
+                        // seller rebuilt fresh every minute, neither could ever
+                        // send). Reset ours too; the bundle exchange below then
+                        // rebuilds both sides cleanly and the initiator's fresh
+                        // ratchet_init restores the responder's send chain.
+                        signal.resetSessionForReHandshake(msg.from)
                         signal.sendPreKeyBundle(msg.from)
                             .onSuccess { bundle ->
                                 val env = EnvelopeCodec.encode(bundle)
@@ -375,6 +389,8 @@ class P2POrchestrator @Inject constructor(
                             return@collect
                         }
                         signal.handleRatchetInit(msg.from, msg.headerBytes)
+                            .onSuccess { Log.i(TAG, "Applied ratchet_init from ${msg.from}") }
+                            .onFailure { Log.w(TAG, "ratchet_init from ${msg.from} failed: ${it.message}") }
                     }
                     is AppMessage.Chat -> {
                         // I-5 (2026-12-17 audit, review B-1): AppMessage.Chat.from

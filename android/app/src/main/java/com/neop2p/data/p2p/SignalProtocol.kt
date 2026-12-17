@@ -53,6 +53,18 @@ class SignalProtocol @Inject constructor(
 ) {
     companion object {
         private const val TAG = "SignalProtocol"
+
+        /**
+         * F5 (2026-12-17): orphan ratchet-state detector. A state that never
+         * encrypted a chain message in EITHER direction (sendCount == 0 &&
+         * recvCount == 0) is leftover from an ABORTED handshake — the peer
+         * refused or never existed when our side created the session — and can
+         * never resynchronize with the peer's fresh session (AEAD tag failures
+         * forever). Any completed exchange sets one of the counters, so live
+         * sessions never match and are never dropped.
+         */
+        fun isOrphanedState(sendCount: Long, recvCount: Long): Boolean =
+            sendCount == 0L && recvCount == 0L
     }
 
     data class SignalSession(
@@ -274,8 +286,17 @@ class SignalProtocol @Inject constructor(
                     incomingIdentityPub = remoteBundle.identityPubKey,
                     storedIkPub = existing?.their_ik_pub,
                     incomingIkPub = remoteBundle.ikPub,
-                    storedRatchetPub = existing?.peer_ratchet_pub,
-                    incomingRatchetPub = remoteBundle.spkPub,
+                    // F3 (2026-12-17): do NOT pin the bundle's signed prekey
+                    // here. The SPK is ephemeral — a peer restart legitimately
+                    // rotates it — so comparing it against the stored ratchet
+                    // pub rejected every legitimate re-handshake with
+                    // "Chat key changed" as soon as either side restarted
+                    // (observed 2026-12-17 between two fresh test devices).
+                    // Bundle authenticity is already anchored by the Ed25519
+                    // identity signatures over IK+SPK verified above; the
+                    // identity + IK pins above keep refusing key swaps.
+                    storedRatchetPub = null,
+                    incomingRatchetPub = ByteArray(0),
                 ) == ChatKeyPinGate.Verdict.KEY_CHANGED
             ) {
                 _keyChanged.tryEmit(remotePeerId)
@@ -289,7 +310,22 @@ class SignalProtocol @Inject constructor(
             // discard established message keys. Once a session is pinned and
             // its keys match, the existing session stands.
             if (existing?.ratchet_state != null) {
-                return Result.success(SignalSession(remotePeerId, remotePeerId, true))
+                // F5 (2026-12-17): unless the stored state is ORPHANED — nothing
+                // ever exchanged in either direction (residue of an aborted
+                // handshake that can never resynchronize; observed 2026-12-17:
+                // the buyer stood on a 0/0 state while the peer rebuilt fresh,
+                // so no ratchet_init ever arrived and the seller's send chain
+                // stayed empty forever). Drop the dead state and rebuild from
+                // the freshly presented bundle; live states (any counter set)
+                // keep standing as before.
+                val st = loadState(remotePeerId)
+                if (st == null || isOrphanedState(st.sendCount, st.recvCount)) {
+                    db.conversationKeyDao().delete(remotePeerId)
+                    Log.w(TAG, "Stored ratchet session for $remotePeerId is orphaned — rebuilding from fresh bundle")
+                } else {
+                    Log.i(TAG, "Stored ratchet session for $remotePeerId stands (send=${st.sendCount} recv=${st.recvCount} epoch=${st.recvEpoch} prevChain=${st.prevChainLength})")
+                    return Result.success(SignalSession(remotePeerId, remotePeerId, true))
+                }
             }
 
             val spk = currentOrNewSpk()
@@ -371,6 +407,52 @@ class SignalProtocol @Inject constructor(
 
     suspend fun resetSession(peerId: String) = withContext(Dispatchers.IO) {
         db.conversationKeyDao().delete(peerId)
+    }
+
+    /**
+     * F5 (2026-12-17): UNCONDITIONAL session reset for a re-handshake. A peer
+     * sending us a pre_key_request is telling us its own session is broken or
+     * missing — the double ratchet only converges from a clean epoch on BOTH
+     * ends, so our stored session for that peer is equally unable to
+     * communicate (the peer's fresh responder state cannot catch up with our
+     * already-advanced root key, and our pending ratchet_init header is gone
+     * with the process that created it). Drop the row so the bundle exchange
+     * that follows rebuilds both sides from scratch. Distinct from
+     * [resetOrphanedSession], which only drops 0/0 residue and is the safe
+     * choice for the decrypt-failure self-heal (must never nuke a live
+     * session on one bad message).
+     */
+    suspend fun resetSessionForReHandshake(peerId: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val existing = db.conversationKeyDao().load(peerId) ?: return@withContext false
+            db.conversationKeyDao().delete(peerId)
+            Log.w(TAG, "Session for $peerId reset for re-handshake (peer requested a fresh pre-key bundle)")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "resetSessionForReHandshake failed for $peerId: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * F5 (2026-12-17): drop an orphaned ratchet session for [peerId] — state
+     * in which no chain message was ever exchanged in either direction (see
+     * [isOrphanedState]). Such a state is residue of an aborted handshake and
+     * blocks every future re-sync; deleting the row lets the next handshake
+     * rebuild cleanly on both ends. Live sessions are never touched.
+     * Returns true when a row was dropped.
+     */
+    suspend fun resetOrphanedSession(peerId: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val state = loadState(peerId) ?: return@withContext false
+            if (!isOrphanedState(state.sendCount, state.recvCount)) return@withContext false
+            db.conversationKeyDao().delete(peerId)
+            Log.w(TAG, "Dropped orphaned ratchet session for $peerId — re-handshake will rebuild")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "resetOrphanedSession failed for $peerId: ${e.message}")
+            false
+        }
     }
 
     private suspend fun loadState(peerId: String): RatchetState? =

@@ -124,8 +124,17 @@ class ChatRouter @Inject constructor(
     private suspend fun encryptWithHandshake(peerId: String, offerId: String, plaintext: ByteArray): Result<ByteArray> =
         signal.encrypt(peerId, offerId, plaintext)
             .recoverCatching { err ->
-                if (err.message?.contains("No E2EE session") != true) throw err
-                android.util.Log.w(TAG, "No E2EE session with $peerId — auto handshake")
+                val message = err.message ?: ""
+                if (!message.contains("No E2EE session") && !message.contains("No sending chain")) throw err
+                android.util.Log.w(TAG, "E2EE send to $peerId broken ($message) — resetting session and re-handshaking")
+                // F5 (2026-12-17): a session whose send chain never materialised
+                // (responder side that never received a ratchet_init, or 0/0
+                // orphan residue from an aborted handshake) is unusable for
+                // sending forever — the peer's ratchet_init will never arrive
+                // because the peer holds its own stale/orphaned state. Drop it
+                // and run a clean handshake instead of waiting. Sessions with a
+                // live send chain never reach this path.
+                signal.resetOrphanedSession(peerId)
                 val request = EnvelopeCodec.encode(AppMessage.PreKeyRequest(peerId))
                 rnsTransport.send(peerId, request.data, request.type)
                 val deadline = System.currentTimeMillis() + HANDSHAKE_TIMEOUT_MS
@@ -237,6 +246,20 @@ class ChatRouter @Inject constructor(
                     _incomingChats.emit(IncomingChat(msg.from, msg.offerId, decrypted.plaintext))
                 }
             }
+            .onFailure { err ->
+                // F5 (2026-12-17): an AEAD tag failure against an ORPHANED
+                // session (no message ever exchanged in either direction) is a
+                // desync from an aborted handshake: drop the dead state and
+                // re-request the peer's bundle so the next sweep re-shares
+                // into a clean session. Live sessions never match the orphan
+                // predicate, so working chat is never dropped.
+                android.util.Log.w(TAG, "Inbound decrypt failed for ${msg.from}: ${err.message}")
+                if (signal.resetOrphanedSession(msg.from)) {
+                    val request = EnvelopeCodec.encode(AppMessage.PreKeyRequest(msg.from))
+                    rnsTransport.send(msg.from, request.data, request.type)
+                    android.util.Log.w(TAG, "Orphaned session for ${msg.from} dropped — pre-key bundle re-requested")
+                }
+            }
             .map { Unit }
     }
 
@@ -294,6 +317,32 @@ class ChatRouter @Inject constructor(
      * never block or crash the caller (the buyer can re-request via the chat
      * screen's manual button).
      */
+    /**
+     * F2 (2026-12-17): start the two-shot handshake ourselves when no E2EE
+     * session exists yet. The share paths only encrypt (which fails with
+     * "No sending chain yet — waiting for peer ratchet_init") and waited for
+     * the peer to open chat first — a buyer that never opened chat never saw
+     * the bank details. Requesting the peer's pre-key bundle lets the
+     * peerId-order initiator complete the handshake and fire its ratchet_init,
+     * unblocking this device's sending chain; the 60 s retry sweep re-attempts
+     * the share once the session exists. Returns true when the session is
+     * ready to encrypt.
+     */
+    private suspend fun handshakeReady(peerId: String): Boolean {
+        if (signal.hasStoredSession(peerId)) return true
+        runCatching {
+            rnsTransport.send(
+                peerId,
+                EnvelopeCodec.encode(AppMessage.PreKeyRequest(peerId)).data,
+                "pre_key_request"
+            )
+            android.util.Log.d(TAG, "Payment-details share: no E2EE session yet — sent pre_key_request to $peerId")
+        }.onFailure {
+            android.util.Log.w(TAG, "Payment-details share: pre_key_request to $peerId failed: ${it.message}")
+        }
+        return false
+    }
+
     suspend fun autoSharePaymentDetails(
         peerId: String,
         offerId: String,
@@ -304,6 +353,7 @@ class ChatRouter @Inject constructor(
         // send (session not yet established) would permanently skip the
         // share, and the buyer would never see the bank details.
         if (paymentDetailsShared.contains(offerId)) return
+        if (!handshakeReady(peerId)) return
         sendPaymentDetails(peerId, offerId, details) {
             paymentDetailsShared.add(offerId)
             android.util.Log.d("ChatRouter", "Auto-shared payment details for offer $offerId")
@@ -328,6 +378,7 @@ class ChatRouter @Inject constructor(
         // envelopes that drain ONE per sweep — the fresh message behind them
         // starves. The current offer's details supersede all older rows.
         queue.purgeChatFor(peerId)
+        if (!handshakeReady(peerId)) return
         sendPaymentDetails(peerId, offerId, details) {
             android.util.Log.d("ChatRouter", "Re-sent payment details for offer $offerId (sweep)")
         }
