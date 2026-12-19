@@ -9,13 +9,14 @@ security reports seriously and appreciate responsible disclosure.
 ## Supported Versions
 
 NEO-P2P is experimental, pre-1.0 software. Only the latest release line — the
-newest tagged release (currently `v0.5.0`) and `main` — is supported with
+newest tagged release (currently `v0.5.5`) and `main` — is supported with
 security fixes.
 
 | Version | Supported |
 |---------|-----------|
 | `main` (latest) | :white_check_mark: |
-| `v0.5.0` | :white_check_mark: |
+| `v0.5.5` | :white_check_mark: |
+| `v0.5.0` | :x: |
 | `v0.4.0` | :x: |
 | `v0.3.0` | :x: |
 | `v0.2.0` | :x: |
