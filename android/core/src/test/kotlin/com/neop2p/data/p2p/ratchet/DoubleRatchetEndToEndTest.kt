@@ -160,6 +160,70 @@ class DoubleRatchetEndToEndTest {
     }
 
     @Test
+    fun `a second distinct ratchet_init does not corrupt an initialized responder`() {
+        // 2026-12-19: a rebuilt initiator (fresh DH key) sent a second
+        // ratchet_init. Re-running the DH step on an already-initialized
+        // responder derives a root matching neither side — every later
+        // message fails AEAD. The guard must ignore it; the first initiator
+        // keeps working.
+        val alice = party("alice", 1)
+        val bob = party("bob", 2)
+        val aliceBundle = makeBundle(alice)
+        val bobBundle = makeBundle(bob)
+
+        val skA = x3dh(alice, bobBundle)
+        val (aPriv, aPub) = DoubleRatchet.generateDhKeyPair()
+        alice.state = DoubleRatchet.initiatorState(skA, aPriv, aPub, bobBundle.spkPub)
+        val header1 = RatchetEnvelope.encodeHeader(RatchetHeader(aPub, 0, 0))
+
+        val skB = x3dh(bob, aliceBundle)
+        val initialized = DoubleRatchet.processRatchetInit(
+            DoubleRatchet.responderState(skB, bob.spkPriv, bob.spkPub),
+            "alice|bob", "alice", header1
+        )
+        bob.state = initialized
+
+        val (_, secondPub) = DoubleRatchet.generateDhKeyPair()
+        val header2 = RatchetEnvelope.encodeHeader(RatchetHeader(secondPub, 0, 0))
+        val afterSecond = DoubleRatchet.processRatchetInit(
+            initialized, "alice|bob", "alice", header2
+        )
+        assertEquals(
+            RatchetCodec.encode(initialized).joinToString("") { "%02x".format(it) },
+            RatchetCodec.encode(afterSecond).joinToString("") { "%02x".format(it) }
+        )
+
+        // The original initiator and responder still converge.
+        val sessionId = RatchetAad.sessionId("alice", "bob")
+        val (bobNext, env1) = DoubleRatchet.encrypt(afterSecond, sessionId, "bob", "offer", "hai".toByteArray())
+        val (aliceNext, plain) = DoubleRatchet.decrypt(alice.state!!, sessionId, "bob", "offer", env1)
+        assertArrayEquals("hai".toByteArray(), plain)
+        val (alice2, env2) = DoubleRatchet.encrypt(aliceNext, sessionId, "alice", "offer", "ok".toByteArray())
+        val (_, p2) = DoubleRatchet.decrypt(bobNext, sessionId, "alice", "offer", env2)
+        assertArrayEquals("ok".toByteArray(), p2)
+    }
+
+    @Test
+    fun `stray ratchet_init does not ratchet a fresh initiator`() {
+        val alice = party("alice", 1)
+        val bob = party("bob", 2)
+        makeBundle(alice)
+        val bobBundle = makeBundle(bob)
+        val skA = x3dh(alice, bobBundle)
+        val (aPriv, aPub) = DoubleRatchet.generateDhKeyPair()
+        val initiator = DoubleRatchet.initiatorState(skA, aPriv, aPub, bobBundle.spkPub)
+        val (_, strayPub) = DoubleRatchet.generateDhKeyPair()
+        val after = DoubleRatchet.processRatchetInit(
+            initiator, "alice|bob", "bob",
+            RatchetEnvelope.encodeHeader(RatchetHeader(strayPub, 0, 0))
+        )
+        assertEquals(
+            RatchetCodec.encode(initiator).joinToString("") { "%02x".format(it) },
+            RatchetCodec.encode(after).joinToString("") { "%02x".format(it) }
+        )
+    }
+
+    @Test
     fun `legacy bundle is refused`() {
         val legacy = byteArrayOf(0, 0, 0, 1, 0, 0, 0, 1)
         assertThrows(PeerMustUpgradeException::class.java) { PreKeyBundleCodec.decode(legacy) }

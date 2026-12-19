@@ -91,11 +91,16 @@ object DoubleRatchet {
         // DIRECT retry, offline-queue drain) must be a NO-OP. Re-running the
         // DH step from the post-init state (dhSelfPriv is already the rotated
         // send key) derives a different root and permanently desynchronises
-        // the receive chain — every later message then fails AEAD. The
-        // dhPub-equality check mirrors the guard decrypt() applies. The first
-        // legitimate init has an empty dhRemotePub and/or recvChainKey, so
-        // the guard never triggers on a real handshake.
-        if (header.dhPub.contentEquals(state.dhRemotePub) && state.recvChainKey.isNotEmpty()) {
+        // the receive chain — every later message then fails AEAD.
+        //
+        // 2026-12-19: a DISTINCT second init is equally fatal. A responder
+        // that already processed an init has both chains populated; running
+        // another ratchet step against a rebuilt initiator's new header derives
+        // a root that matches neither side. Only the fresh responder state
+        // (chains still empty) accepts an init — once initialized, init
+        // messages are ignored. (The initiator state also has a send chain, so
+        // it can never be ratcheted by a stray ratchet_init either.)
+        if (state.sendChainKey.isNotEmpty() || state.recvChainKey.isNotEmpty()) {
             return state
         }
         var next = receiveRatchet(state, header)

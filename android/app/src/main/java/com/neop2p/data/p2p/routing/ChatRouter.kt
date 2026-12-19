@@ -247,17 +247,26 @@ class ChatRouter @Inject constructor(
                 }
             }
             .onFailure { err ->
-                // F5 (2026-12-17): an AEAD tag failure against an ORPHANED
-                // session (no message ever exchanged in either direction) is a
-                // desync from an aborted handshake: drop the dead state and
-                // re-request the peer's bundle so the next sweep re-shares
-                // into a clean session. Live sessions never match the orphan
-                // predicate, so working chat is never dropped.
+                // F5 (2026-12-17, corrected 2026-12-19): recover a broken
+                // session. A responder whose ratchet_init never arrived has
+                // no sending chain and is orphaned; a live session that fails
+                // AEAD authentication is equally unrecoverable under the same
+                // chain. Drop it and request a fresh handshake. Only an AEAD
+                // tag failure qualifies for the live-session path — replay
+                // rejections and malformed envelopes must not nuke a session.
                 android.util.Log.w(TAG, "Inbound decrypt failed for ${msg.from}: ${err.message}")
-                if (signal.resetOrphanedSession(msg.from)) {
+                val orphaned = signal.resetOrphanedSession(msg.from)
+                val desynced = !orphaned &&
+                    err is org.bouncycastle.crypto.InvalidCipherTextException &&
+                    signal.resetDesyncedSession(msg.from)
+                if (orphaned || desynced) {
                     val request = EnvelopeCodec.encode(AppMessage.PreKeyRequest(msg.from))
                     rnsTransport.send(msg.from, request.data, request.type)
-                    android.util.Log.w(TAG, "Orphaned session for ${msg.from} dropped — pre-key bundle re-requested")
+                    android.util.Log.w(
+                        TAG,
+                        (if (orphaned) "Orphaned" else "Desynced") +
+                            " session for ${msg.from} dropped — pre-key bundle re-requested"
+                    )
                 }
             }
             .map { Unit }

@@ -55,16 +55,20 @@ class SignalProtocol @Inject constructor(
         private const val TAG = "SignalProtocol"
 
         /**
-         * F5 (2026-12-17): orphan ratchet-state detector. A state that never
-         * encrypted a chain message in EITHER direction (sendCount == 0 &&
-         * recvCount == 0) is leftover from an ABORTED handshake — the peer
-         * refused or never existed when our side created the session — and can
-         * never resynchronize with the peer's fresh session (AEAD tag failures
-         * forever). Any completed exchange sets one of the counters, so live
-         * sessions never match and are never dropped.
+         * F5 (2026-12-17, corrected 2026-12-19): orphan ratchet-state detector.
+         * A completed handshake ALWAYS leaves a sending chain — the initiator
+         * gets one from [DoubleRatchet.initiatorState], the responder from
+         * [DoubleRatchet.processRatchetInit] — and both counters legitimately
+         * start at 0/0 until the first chat message. So 0/0 counters are NOT
+         * orphan residue. The unusable residue is a responder state whose
+         * `ratchet_init` never arrived: `sendChainKey` is empty and it can
+         * never send ("No sending chain yet"). Drop only that state; never a
+         * freshly established live session (dropping a 0/0 live session on a
+         * duplicate pre-key bundle rebuilt the initiator with a new DH key and
+         * sent a second ratchet_init, desyncing the responder).
          */
-        fun isOrphanedState(sendCount: Long, recvCount: Long): Boolean =
-            sendCount == 0L && recvCount == 0L
+        fun isOrphanedState(state: RatchetState): Boolean =
+            state.sendChainKey.isEmpty()
     }
 
     data class SignalSession(
@@ -310,16 +314,16 @@ class SignalProtocol @Inject constructor(
             // discard established message keys. Once a session is pinned and
             // its keys match, the existing session stands.
             if (existing?.ratchet_state != null) {
-                // F5 (2026-12-17): unless the stored state is ORPHANED — nothing
-                // ever exchanged in either direction (residue of an aborted
-                // handshake that can never resynchronize; observed 2026-12-17:
-                // the buyer stood on a 0/0 state while the peer rebuilt fresh,
-                // so no ratchet_init ever arrived and the seller's send chain
-                // stayed empty forever). Drop the dead state and rebuild from
-                // the freshly presented bundle; live states (any counter set)
-                // keep standing as before.
+                // F5 (2026-12-17, corrected 2026-12-19): unless the stored
+                // state is ORPHANED (no sending chain — a responder whose
+                // ratchet_init never arrived). A freshly established session
+                // still has 0/0 counters, so counters are not an orphan test:
+                // the request/reply handshake always echoes one bundle back,
+                // and rebuilding a 0/0 live session here made the initiator
+                // generate a second DH key + ratchet_init, which double-
+                // ratcheted the responder and broke every later AEAD message.
                 val st = loadState(remotePeerId)
-                if (st == null || isOrphanedState(st.sendCount, st.recvCount)) {
+                if (st == null || isOrphanedState(st)) {
                     db.conversationKeyDao().delete(remotePeerId)
                     Log.w(TAG, "Stored ratchet session for $remotePeerId is orphaned — rebuilding from fresh bundle")
                 } else {
@@ -423,29 +427,48 @@ class SignalProtocol @Inject constructor(
      * session on one bad message).
      */
     suspend fun resetSessionForReHandshake(peerId: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val existing = db.conversationKeyDao().load(peerId) ?: return@withContext false
+        dropSession(
+            peerId,
+            "Session for $peerId reset for re-handshake (peer requested a fresh pre-key bundle)"
+        )
+    }
+
+    /**
+     * 2026-12-19: drop a session whose ratchet chain disagrees with the peer's
+     * (ChaCha20-Poly1305 authentication failed). A failed decrypt does not
+     * persist state, so retrying the peer's ciphertext under the same chain can
+     * never succeed — the only recovery is a clean handshake on both ends (the
+     * pre_key_request we send next resets the peer's side through the
+     * orchestrator). Distinct from [resetSessionForReHandshake] only in the log
+     * reason.
+     */
+    suspend fun resetDesyncedSession(peerId: String): Boolean = withContext(Dispatchers.IO) {
+        dropSession(peerId, "Session for $peerId dropped after AEAD failure — re-handshake will rebuild")
+    }
+
+    private suspend fun dropSession(peerId: String, logMessage: String): Boolean {
+        return try {
+            db.conversationKeyDao().load(peerId) ?: return false
             db.conversationKeyDao().delete(peerId)
-            Log.w(TAG, "Session for $peerId reset for re-handshake (peer requested a fresh pre-key bundle)")
+            Log.w(TAG, logMessage)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "resetSessionForReHandshake failed for $peerId: ${e.message}")
+            Log.w(TAG, "dropSession failed for $peerId: ${e.message}")
             false
         }
     }
 
     /**
-     * F5 (2026-12-17): drop an orphaned ratchet session for [peerId] — state
-     * in which no chain message was ever exchanged in either direction (see
-     * [isOrphanedState]). Such a state is residue of an aborted handshake and
-     * blocks every future re-sync; deleting the row lets the next handshake
-     * rebuild cleanly on both ends. Live sessions are never touched.
-     * Returns true when a row was dropped.
+     * F5 (2026-12-17, corrected 2026-12-19): drop an orphaned ratchet session
+     * for [peerId] — a responder state whose `sendChainKey` is empty (see
+     * [isOrphanedState]). Live sessions, including a freshly established
+     * handshake with 0/0 counters, always have a sending chain and are never
+     * touched. Returns true when a row was dropped.
      */
     suspend fun resetOrphanedSession(peerId: String): Boolean = withContext(Dispatchers.IO) {
         try {
             val state = loadState(peerId) ?: return@withContext false
-            if (!isOrphanedState(state.sendCount, state.recvCount)) return@withContext false
+            if (!isOrphanedState(state)) return@withContext false
             db.conversationKeyDao().delete(peerId)
             Log.w(TAG, "Dropped orphaned ratchet session for $peerId — re-handshake will rebuild")
             true
