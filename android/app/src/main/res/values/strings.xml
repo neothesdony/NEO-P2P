@@ -745,6 +745,9 @@
     <string name="escrow_pay_rail_mismatch">Use only the payment methods shown above — paying through another bank or e-wallet makes your proof hard to verify.</string>
     <string name="escrow_pay_bifast_note">BI-FAST transfers have per-bank limits — large amounts may need RTGS. Check your bank\'s limit, then send the EXACT total above.</string>
     <string name="escrow_pay_copy_amount">Copy amount</string>
+    <string name="escrow_pay_code_label">Unique transfer code (seller verifies)</string>
+    <string name="escrow_pay_code_copied">Code copied</string>
+    <string name="escrow_pay_code_copy_cd">Copy the unique transfer code</string>
     <string name="escrow_pay_amount_copied">Amount copied</string>
     <string name="escrow_pay_own_account">Transfer from an account/e-wallet in your own name.</string>
     <string name="escrow_pay_no_crypto_note">Do NOT write "crypto", "BTC", or "NEO" in the transfer note.</string>

@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import com.neop2p.ui.design.NeoPanel
 import com.neop2p.ui.design.NeoStatusChip
 import com.neop2p.ui.design.NeoTheme
 import com.neop2p.ui.design.forStatus
@@ -1878,11 +1879,11 @@ internal fun PayInstructionCard(
     val code = uniquePaymentCode(escrowId, fiatAmount)
     val totalAmount = fiatAmount + code
     val formattedTotal = formatIdr(totalAmount)
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = modifier.fillMaxWidth()
+    NeoPanel(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentPadding = PaddingValues(12.dp)
     ) {
-        Column(Modifier.padding(12.dp)) {
             Text(
                 stringResource(R.string.escrow_pay_instruction_title),
                 style = MaterialTheme.typography.titleMedium
@@ -1903,6 +1904,42 @@ internal fun PayInstructionCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            // Kode-unik emphasis: the 3-digit tail is what the seller verifies, so
+            // it gets its own prominent, copyable row. The TRANSFER TOTAL above
+            // stays the largest number — the buyer sends total (fiat + code),
+            // never the code alone (money-safety rule). titleMedium (16sp) keeps
+            // it strictly below the total's titleLarge (20sp).
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.escrow_pay_code_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = code.toString().padStart(3, '0'),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = NeoTheme.type.mono.fontFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("NEO-P2P kode unik", code.toString())
+                    )
+                    onCopied(context.getString(R.string.escrow_pay_code_copied))
+                }) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_copy),
+                        contentDescription = stringResource(R.string.escrow_pay_code_copy_cd)
+                    )
+                }
+            }
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
@@ -2030,7 +2067,6 @@ internal fun PayInstructionCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
     }
 }
 
