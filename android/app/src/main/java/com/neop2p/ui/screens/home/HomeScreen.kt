@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -728,13 +729,7 @@ private fun TradeOfferList(
                     offer = offer,
                     peer = peerMap[offer.creatorPeerId],
                     reputation = reputations[offer.creatorPeerId],
-                    // Locked offers are private to the trade: only the creator
-                    // (seller) and the matched peer (buyer) may open the
-                    // details. Everyone else sees the card but tapping does
-                    // nothing.
-                    canOpen = !isLocked(offer) ||
-                        offer.creatorPeerId == myPeerId ||
-                        offer.matchedPeerId == myPeerId,
+                    visuals = offerCardVisuals(offer, myPeerId, System.currentTimeMillis()),
                     onClick = { onOfferClick(offer.offerId) },
                     onBlockPeer = onBlockPeer
                 )
@@ -749,8 +744,6 @@ private fun TradeOfferList(
         }
     }
 }
-
-private fun isLocked(offer: TradeOffer): Boolean = offer.status != OfferStatus.OPEN
 
 @Composable
 private fun PortfolioHeaderCard(
@@ -841,14 +834,15 @@ private fun TradeOfferCard(
     offer: TradeOffer,
     peer: Peer?,
     reputation: PeerReputation?,
-    canOpen: Boolean,
+    visuals: OfferCardVisuals,
     onClick: () -> Unit,
     onBlockPeer: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isBuy = offer.type == OfferType.BUY
-    val isLocked = offer.status != OfferStatus.OPEN
+    val isLocked = visuals.isLocked
     val accentColor = if (isBuy) MaterialTheme.colorScheme.buyColor else MaterialTheme.colorScheme.sellColor
+    val lockedClosed = isLocked && !visuals.canOpen
     val showBlockDialog = remember { mutableStateOf(false) }
 
     if (showBlockDialog.value) {
@@ -875,8 +869,9 @@ private fun TradeOfferCard(
     NeoCard(
         modifier = modifier
             .fillMaxWidth()
+            .alpha(if (lockedClosed) 0.7f else 1f)
             .padding(horizontal = NeoTheme.spacing.lg, vertical = NeoTheme.spacing.sm),
-        onClick = if (canOpen) onClick else null
+        onClick = if (visuals.canOpen) onClick else null
     ) {
             // Header row: peer identity (left) + status/action (right).
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -900,6 +895,20 @@ private fun TradeOfferCard(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            if (visuals.isOwn) {
+                                Spacer(Modifier.height(NeoTheme.spacing.xxs))
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_offer_mine),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(NeoTheme.spacing.xxs))
                             ReputationBadge(reputation = reputation)
                         }
@@ -932,9 +941,9 @@ private fun TradeOfferCard(
                                 )
                             }
                         }
-                        // Authorized parties (seller / buyer / admin) can still open
+                        // Authorized parties (seller / buyer) can still open
                         // a locked offer — show the affordance under the badge.
-                        if (canOpen) {
+                        if (visuals.canOpen) {
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = stringResource(R.string.home_view_details),
@@ -946,23 +955,24 @@ private fun TradeOfferCard(
                         // Expiry badge: stale offers stay visible-but-blocked
                         // (BasicSwap "offer valid" pattern) — the countdown shows
                         // under 1h, "Kedaluwarsa" when past the TTL.
-                        val expiresAt = offer.expiresAt
-                        if (expiresAt != null) {
-                            val remaining = expiresAt - System.currentTimeMillis()
-                            if (remaining <= 0) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = stringResource(R.string.offer_expired),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 1
-                                )
-                            } else if (remaining < 60L * 60 * 1000) {
+                        if (visuals.isExpired) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.offer_expired),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1
+                            )
+                        } else if (visuals.expiringSoon) {
+                            val expiresAt = offer.expiresAt
+                            if (expiresAt != null) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = stringResource(
                                         R.string.offer_expires_in,
-                                        formatDurationShort(remaining)
+                                        formatDurationShort(
+                                            (expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                                        )
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error,

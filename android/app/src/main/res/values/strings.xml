@@ -364,6 +364,7 @@
     <string name="escrow_refund_window">Auto-refund in: %1$s</string>
     <string name="escrow_refund_window_expired">Refund window expired</string>
     <string name="home_offer_locked">Locked</string>
+    <string name="home_offer_mine">Your offer</string>
     <string name="home_escrow_released">Escrow released — funds sent to buyer</string>
     <string name="home_escrow_funded">Escrow funded — seller deposited BTC</string>
     <string name="home_escrow_disputed">Escrow disputed — arbitration opened</string>

@@ -818,6 +818,7 @@
     <string name="escrow_refund_window">Refund otomatis dalam: %1$s</string>
     <string name="escrow_refund_window_expired">Jendela refund kedaluwarsa</string>
     <string name="home_offer_locked">Terkunci</string>
+    <string name="home_offer_mine">Milik Anda</string>
     <string name="home_escrow_released">Escrow dirilis — dana terkirim ke pembeli</string>
     <string name="home_escrow_funded">Escrow didanai — penjual menyetor BTC</string>
     <string name="home_escrow_disputed">Escrow disengketakan — arbitrase dibuka</string>
