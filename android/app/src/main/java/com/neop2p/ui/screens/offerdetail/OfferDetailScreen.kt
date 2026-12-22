@@ -549,7 +549,8 @@ private fun OfferDetailContent(
     val isBuy = offer.type == OfferType.BUY
     val isLocked = offer.status != OfferStatus.OPEN
 
-    LazyColumn(Modifier.padding(16.dp)) {
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).padding(16.dp)) {
         item {
             NeoCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth()) {
@@ -709,137 +710,115 @@ private fun OfferDetailContent(
 
         item {
             Spacer(Modifier.height(24.dp))
-            when {
-                isOwnOffer -> {
-                    // You cannot trade with your own offer — edit it or delete it.
-                    // But once someone accepts it (status != OPEN) the trade is
-                    // live: surface the chat entry so you can talk to the buyer.
-                    // Stacked, not one 3-across row: "Delete My Offer" is wide
-                    // enough that three equal-weight buttons wrap mid-word on a
-                    // ~411dp phone. Two short actions share the top row; the
-                    // destructive one gets a full-width row of its own.
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        }
+    }
+    // Pinned primary action: was the LazyColumn's last item (below the fold on
+    // long offers); now always reachable. The when-block below is the ORIGINAL
+    // block, relocated — not retyped.
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Column(Modifier.padding(16.dp)) {
+        when {
+            isOwnOffer -> {
+                // You cannot trade with your own offer — edit it or delete it.
+                // But once someone accepts it (status != OPEN) the trade is
+                // live: surface the chat entry so you can talk to the buyer.
+                // Stacked, not one 3-across row: "Delete My Offer" is wide
+                // enough that three equal-weight buttons wrap mid-word on a
+                // ~411dp phone. Two short actions share the top row; the
+                // destructive one gets a full-width row of its own.
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(
+                            onClick = onEdit,
+                            Modifier.weight(1f).height(56.dp),
+                            enabled = isOfferEditable(offer.status)
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.offer_edit), maxLines = 1)
+                        }
+                        // Pause / re-activate: only while OPEN or PAUSED (no
+                        // live taker). A paused offer leaves the feed until
+                        // re-activated — the Haveno "disable if you won't be
+                        // available" pattern.
+                        if (offer.status == OfferStatus.OPEN || offer.status == OfferStatus.PAUSED) {
                             OutlinedButton(
-                                onClick = onEdit,
+                                onClick = onTogglePause,
                                 Modifier.weight(1f).height(56.dp),
-                                enabled = isOfferEditable(offer.status)
+                                colors = if (offer.status == OfferStatus.PAUSED)
+                                    ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+                                else
+                                    ButtonDefaults.outlinedButtonColors()
                             ) {
-                                Icon(Icons.Filled.Edit, contentDescription = null)
+                                Icon(
+                                    if (offer.status == OfferStatus.PAUSED) Icons.Filled.PlayArrow
+                                    else Icons.Filled.Pause,
+                                    contentDescription = null
+                                )
                                 Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.offer_edit), maxLines = 1)
-                            }
-                            // Pause / re-activate: only while OPEN or PAUSED (no
-                            // live taker). A paused offer leaves the feed until
-                            // re-activated — the Haveno "disable if you won't be
-                            // available" pattern.
-                            if (offer.status == OfferStatus.OPEN || offer.status == OfferStatus.PAUSED) {
-                                OutlinedButton(
-                                    onClick = onTogglePause,
-                                    Modifier.weight(1f).height(56.dp),
-                                    colors = if (offer.status == OfferStatus.PAUSED)
-                                        ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-                                    else
-                                        ButtonDefaults.outlinedButtonColors()
-                                ) {
-                                    Icon(
-                                        if (offer.status == OfferStatus.PAUSED) Icons.Filled.PlayArrow
-                                        else Icons.Filled.Pause,
-                                        contentDescription = null
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        stringResource(
-                                            if (offer.status == OfferStatus.PAUSED) R.string.offer_resume
-                                            else R.string.offer_pause
-                                        ),
-                                        maxLines = 1
-                                    )
-                                }
+                                Text(
+                                    stringResource(
+                                        if (offer.status == OfferStatus.PAUSED) R.string.offer_resume
+                                        else R.string.offer_pause
+                                    ),
+                                    maxLines = 1
+                                )
                             }
                         }
+                    }
+                    OutlinedButton(
+                        onClick = onDelete,
+                        Modifier.fillMaxWidth().height(56.dp),
+                        enabled = offer.status == OfferStatus.OPEN || offer.status == OfferStatus.PAUSED,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.offer_delete_own), maxLines = 1)
+                    }
+                }
+                // Disabled-action reason: deleting a locked offer would
+                // orphan the pending taker / live escrow — say why instead
+                // of leaving a dead button.
+                if (isOwnOffer && offer.status != OfferStatus.OPEN && offer.status != OfferStatus.PAUSED) {
+                    Text(
+                        text = stringResource(R.string.offer_cannot_delete_locked),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                if (isLocked) {
+                    // Seller's own SELL offer that a buyer accepted but no
+                    // escrow exists yet → surface the funding gate so the
+                    // seller can create & deposit into the multisig.
+                    val isSellerPendingEscrow = offer.type == OfferType.SELL &&
+                        offer.status == OfferStatus.MATCHED
+                    if (isSellerPendingEscrow) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { onCreateEscrow(offer) },
+                            Modifier.fillMaxWidth().height(56.dp)
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.offer_create_escrow))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        // U4: the seller can decline a MATCHED offer (back to
+                        // OPEN) instead of being forced to create the escrow.
                         OutlinedButton(
-                            onClick = onDelete,
+                            onClick = onDecline,
                             Modifier.fillMaxWidth().height(56.dp),
-                            enabled = offer.status == OfferStatus.OPEN || offer.status == OfferStatus.PAUSED,
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error
                             )
                         ) {
-                            Icon(Icons.Filled.Delete, contentDescription = null)
+                            Icon(Icons.Filled.Close, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.offer_delete_own), maxLines = 1)
-                        }
-                    }
-                    // Disabled-action reason: deleting a locked offer would
-                    // orphan the pending taker / live escrow — say why instead
-                    // of leaving a dead button.
-                    if (isOwnOffer && offer.status != OfferStatus.OPEN && offer.status != OfferStatus.PAUSED) {
-                        Text(
-                            text = stringResource(R.string.offer_cannot_delete_locked),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                    if (isLocked) {
-                        // Seller's own SELL offer that a buyer accepted but no
-                        // escrow exists yet → surface the funding gate so the
-                        // seller can create & deposit into the multisig.
-                        val isSellerPendingEscrow = offer.type == OfferType.SELL &&
-                            offer.status == OfferStatus.MATCHED
-                        if (isSellerPendingEscrow) {
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = { onCreateEscrow(offer) },
-                                Modifier.fillMaxWidth().height(56.dp)
-                            ) {
-                                Icon(Icons.Filled.Lock, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.offer_create_escrow))
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            // U4: the seller can decline a MATCHED offer (back to
-                            // OPEN) instead of being forced to create the escrow.
-                            OutlinedButton(
-                                onClick = onDecline,
-                                Modifier.fillMaxWidth().height(56.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
-                                )
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.offer_decline))
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Button(
-                            onClick = onChatClick,
-                            Modifier.fillMaxWidth().height(56.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.chat_with_peer))
-                        }
-                    }
-                }
-                isLocked -> {
-                    // Already accepted by someone — the trade is ongoing, so
-                    // surface the chat entry instead of a dead-end lock icon.
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth().height(56.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(Icons.Filled.Lock, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.offer_locked))
+                            Text(stringResource(R.string.offer_decline))
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -852,51 +831,80 @@ private fun OfferDetailContent(
                         Text(stringResource(R.string.chat_with_peer))
                     }
                 }
-                else -> {
-                    // Open offer from another peer — accept it to lock and trade.
-                    // Stale offers (past their TTL) stay visible but cannot be
-                    // accepted: the claim gate re-checks expires_at server-side
-                    // in the DAO, this is the user-facing affordance.
-                    val expired = offer.expiresAt?.let { it <= System.currentTimeMillis() } == true
-                    Button(
-                        onClick = onAccept,
-                        Modifier.fillMaxWidth().height(56.dp).testTag(TestTags.ACCEPT_OFFER),
-                        enabled = !expired
+            }
+            isLocked -> {
+                // Already accepted by someone — the trade is ongoing, so
+                // surface the chat entry instead of a dead-end lock icon.
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        Text(
-                            stringResource(
-                                if (expired) R.string.offer_expired else R.string.offer_accept
-                            )
-                        )
+                        Icon(Icons.Filled.Lock, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.offer_locked))
                     }
-                    Spacer(Modifier.height(8.dp))
-                    // Local-only report (F18): never sent anywhere, never changes
-                    // trade state. A persistent trace for the user.
-                    TextButton(
-                        onClick = onReport,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            stringResource(R.string.peer_report),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onChatClick,
+                    Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.chat_with_peer))
+                }
+            }
+            else -> {
+                // Open offer from another peer — accept it to lock and trade.
+                // Stale offers (past their TTL) stay visible but cannot be
+                // accepted: the claim gate re-checks expires_at server-side
+                // in the DAO, this is the user-facing affordance.
+                val expired = offer.expiresAt?.let { it <= System.currentTimeMillis() } == true
+                Button(
+                    onClick = onAccept,
+                    Modifier.fillMaxWidth().height(56.dp).testTag(TestTags.ACCEPT_OFFER),
+                    enabled = !expired
+                ) {
+                    Text(
+                        stringResource(
+                            if (expired) R.string.offer_expired else R.string.offer_accept
                         )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    // Local-only block: hides this peer's offers from the feed.
-                    TextButton(
-                        onClick = onBlock,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            stringResource(R.string.peer_block),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                // Local-only report (F18): never sent anywhere, never changes
+                // trade state. A persistent trace for the user.
+                TextButton(
+                    onClick = onReport,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        stringResource(R.string.peer_report),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                // Local-only block: hides this peer's offers from the feed.
+                TextButton(
+                    onClick = onBlock,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        stringResource(R.string.peer_block),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }
+    }
     }
 }
 
