@@ -81,6 +81,7 @@ import com.neop2p.ui.design.NeoFab
 import com.neop2p.ui.design.NeoSkeletonCard
 import com.neop2p.ui.design.NeoStatusDot
 import com.neop2p.ui.design.NeoTheme
+import com.neop2p.ui.util.fiatMethodIcon
 import com.neop2p.ui.util.formatBtc
 import com.neop2p.ui.util.formatDurationShort
 import com.neop2p.ui.util.formatIdr
@@ -1078,19 +1079,20 @@ private fun TradeOfferCard(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
+                    val firstMethod = offer.fiatMethods.firstOrNull()
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            painter = painterResource(id = R.drawable.ic_account_balance),
+                            painter = painterResource(id = fiatMethodIcon(firstMethod)),
                             contentDescription = stringResource(R.string.home_cd_fiat_method),
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = offer.fiatMethods.firstOrNull() ?: stringResource(R.string.home_bank),
+                            text = firstMethod ?: stringResource(R.string.home_bank),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
