@@ -2,6 +2,14 @@
 
 All notable changes to NEO-P2P will be documented in this file.
 
+## [v0.6.0] — 2026-12-22
+
+### Changed
+
+- **Offer-card scanability pass (presentation-only, 2026-12-22).** The home feed now marks your own offers with a chip and visually separates locked vs expired cards (locked cards are dimmed, badged, and not pressable); the open/locked/expired decision lives in a pure, unit-tested `offerCardVisuals()` gate. Payment-method chips carry a category-aware icon (bank vs e-wallet; unknown or legacy ids fail safe to the bank icon), and the reputation badge is color-coded by tier using the existing status palette — the text label stays for color-blind users (WCAG 1.4.1).
+- **Trade Room pay card restyled (2026-12-22).** `PayInstructionCard` moved from a bare `Card` to the shared `NeoPanel` container and adds an emphasized, copyable **kode unik** row — deliberately smaller (16sp) than the 20sp transfer total so the buyer never mistakes the code for the amount to send. Every safety element is unchanged: unique-code derivation, entered-amount matching (`ERR_AMOUNT_MISMATCH`), copy-amount, and the rail-mismatch / BI-FAST / QRIS / personal-account / no-crypto notes. No bank or e-wallet account details are added here — those stay in chat (P0-1).
+- **OfferDetail primary action pinned (2026-12-22).** The accept / edit / decline CTA block moved out of the scroll area into a pinned bottom section — it used to sit below the fold on long offers. Pure relocation: the `when`-block is byte-identical ignoring indentation (diff-proven); zero gate, dialog, or string changes.
+
 ## [v0.5.5] — 2026-12-19
 
 ### Fixed
